@@ -82,7 +82,8 @@ test("understandUpdateSmart uses mock Gemini fetch", async () => {
                 changes: [{
                   action: "move",
                   item: "AA batteries",
-                  place: ["Kitchen", "Drawer"],
+                  container: "Drawer",
+                  place: ["Kitchen"],
                   stock: "unchanged",
                   note: "",
                 }],

@@ -11,7 +11,7 @@ import {
 import { formatDisplayName } from "./inventory-text.js";
 import { findExistingByName } from "./inventory-match.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
-import { resolveLocationOnProposal } from "./inventory-places.js";
+import { findPlace, resolveLocationOnProposal } from "./inventory-places.js";
 
 const STOCK_MAP = { plenty: "plenty", low: "low", out: "out", unchanged: null };
 const ACTIONS = new Set(["add", "move", "update_stock", "took_out", "remove"]);
@@ -21,8 +21,13 @@ export function compactInventoryContext(inventory) {
     name: item.name,
     aliases: (item.aliases || []).slice(0, 8),
   }));
-  const places = knownLocations(inventory || emptyInventory()).slice(0, 80);
-  return { items, places };
+  const inv = inventory || emptyInventory();
+  const places = knownLocations(inv).slice(0, 80);
+  const containers = (inv.containers || []).slice(0, 80).map((row) => ({
+    name: row.name,
+    place: row.placeId ? findPlace(inv, row.placeId)?.name || null : null,
+  }));
+  return { items, places, containers };
 }
 
 const UPDATE_SCHEMA = `{
@@ -30,7 +35,8 @@ const UPDATE_SCHEMA = `{
     {
       "action": "add|move|update_stock|took_out|remove",
       "item": "exact existing name when the same thing, else clean title with 3D/AA/USB capitals",
-      "place": ["segment","path"],
+      "container": "box, drawer, or bag name when mentioned, else empty string",
+      "place": ["room","area","path"],
       "stock": "plenty|low|out|unchanged",
       "note": ""
     }
@@ -48,7 +54,7 @@ export function systemPrompt(mode, context) {
   if (mode === "update") {
     return `You parse household inventory updates from dictated English. Output ONLY valid JSON matching this schema (no markdown):\n${UPDATE_SCHEMA}\n`
       + `Rules: use exact item names from context only when they mean the same thing (same model/size codes: CR2016≠CR2032, AA≠AAA, M3≠M4, 1.75mm≠2.85mm); `
-      + `container is the box/drawer/bag name; place is the room/area (array of path segments, outer first); items sit in a container and containers sit in a place; `
+      + `Set container and place separately when you can: container is the box/drawer/bag; place is the room/area only (array of path segments, outer first). Example: sticky stuff box in the walk-in → container "Sticky stuff box", place ["Walk-in"]. Do not put the room inside container. `
       + `stock plenty|low|out|unchanged; action add for new items, move when location changes, update_stock when only quantity changes, took_out when removed from storage but kept on list, remove when deleted. `
       + `Split multiple items in one utterance into multiple changes. Ignore filler like "it belongs in". Map "don't have any"/"none left" to stock out. `
       + `Known items and places: ${ctx}`;
@@ -75,11 +81,12 @@ export function validateUpdatePayload(data) {
     if (!item) return null;
     let stock = String(row.stock || "unchanged").toLowerCase();
     if (!Object.prototype.hasOwnProperty.call(STOCK_MAP, stock)) stock = "unchanged";
+    const container = String(row.container || "").trim().slice(0, 80);
     const place = Array.isArray(row.place)
       ? row.place.map((p) => String(p || "").trim()).filter(Boolean).slice(0, 6)
       : [];
     const note = String(row.note || "").trim().slice(0, 200);
-    changes.push({ action, item, place, stock, note });
+    changes.push({ action, item, container, place, stock, note });
   }
   return { changes };
 }
@@ -126,6 +133,13 @@ export function aiChangeToProposal(change, inventory, said, { lastItemId = null 
   }
   const placed = placePathToLocation(change.place, inventory);
   let location = placed.location;
+  const containerText = change.container ? formatDisplayName(change.container) : "";
+  const placeText = change.place?.length
+    ? formatDisplayName(change.place.map((p) => formatDisplayName(p)).join(" › "))
+    : "";
+  if (containerText && placeText) location = `${containerText} · ${placeText}`;
+  else if (containerText) location = containerText;
+  else if (placeText) location = placeText;
   if (change.action === "took_out") location = item?.location || location;
   else if (change.action === "move" && !location && item) location = item.location;
   else if (!location && item && (change.action === "update_stock" || change.stock !== "unchanged")) {
@@ -161,6 +175,8 @@ export function aiChangeToProposal(change, inventory, said, { lastItemId = null 
     note: change.note || "",
     tookOut: change.action === "took_out",
     aiAction: change.action,
+    containerText,
+    placeText,
   };
   resolveLocationOnProposal(inventory, proposal);
   return proposal;
