@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { understandUpdate } from "../inventory.js";
+import { parseInventory, understandUpdate } from "../inventory.js";
 import {
   proposalsFromAiPayload,
   validateUpdatePayload,
@@ -94,15 +94,16 @@ test("understandUpdateSmart uses mock Gemini fetch", async () => {
       async text() { return ""; },
     };
   };
-  const inv = {
+  const inv = parseInventory({
+    version: 1,
     items: [{ id: "c", name: "AA batteries", location: "Hall", stock: "low", updatedAt: "" }],
-  };
+  });
   const result = await understandUpdateSmart("batteries in the kitchen drawer", inv, {
     settings: readAiSettings(mockStorage),
     fetchImpl,
   });
   assert.equal(result.source, "gemini");
-  assert.equal(result.proposal.location, "Kitchen › Drawer");
+  assert.equal(result.proposal.location, "Drawer · Kitchen");
 });
 
 test("primary Gemini model id", () => {
@@ -119,9 +120,10 @@ test("benchmark: rules accuracy on update utterances", () => {
     { id: "f", name: "Nappies", location: "Nursery › Changing unit", stock: "plenty", updatedAt: "" },
     { id: "g", name: "Superglue", location: "Kitchen drawer", stock: "plenty", updatedAt: "" },
   ];
+  const house = parseInventory({ version: 1, items: houseItems });
   let hits = 0;
   for (const [said, name, , location, stock] of UPDATE_CASES) {
-    const got = understandUpdate(said, { items: houseItems }, { lastItemId: "e" });
+    const got = understandUpdate(said, house, { lastItemId: "e" });
     if (got.name === name && got.location === location && got.stock === stock) hits += 1;
   }
   const extra = understandUpdate(

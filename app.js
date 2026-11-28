@@ -107,13 +107,21 @@ import { createSession } from "./session.js";
 import { emptyStore, parseStore } from "./store.js";
 import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./swipe-row.js";
 import {
+  applyProposalLocationPick,
   applyUpdate,
   consolidateInventory,
   emptyInventory,
   applyPickId,
   finalizeInventoryProposal,
+  findContainer,
   findExistingByName,
+  findPlace,
+  formatItemLocation,
+  itemsInPlace,
   knownLocations,
+  listPlaceNames,
+  moveContainerToPlace,
+  resolveLocationOnProposal,
   mergeInventories,
   mergeTwoItems,
   nearDuplicatePairs,
@@ -123,6 +131,7 @@ import {
   searchItems,
   shoppingList,
   splitSearchResults,
+  syncItemLocationFields,
   STOCK_LABELS,
   STOCK_LEVELS,
   suggestItemNames,
@@ -175,6 +184,7 @@ let inventoryClient = null;
 let invSync = { name: "saved" };
 let invGeneration = 0;
 let inventoryView = "items";
+let inventoryBrowse = { placeId: "", containerId: "" };
 let inventorySearch = { text: "", found: null };
 let inventoryNearDupDismissed = new Set();
 let inventoryInlineUpdate = emptyQuickUpdateState();
@@ -1717,6 +1727,7 @@ function modalMarkup() {
     donation: donationForm,
     "inv-update": inventoryUpdateForm,
     "inv-item": inventoryItemForm,
+    "inv-container": inventoryContainerForm,
     "inv-ai-settings": inventoryAiSettingsForm,
   };
   return kinds[modal.kind] ? kinds[modal.kind]() : "";
@@ -2986,6 +2997,7 @@ document.addEventListener("submit", (event) => {
     "inv-quick-update-form": saveInventoryQuickSaid,
     "inv-quick-confirm-form": saveInventoryQuickConfirm,
     "inv-item-form": saveInventoryItem,
+    "inv-container-form": saveInventoryContainer,
     "inv-ai-settings-form": saveInventoryAiSettings,
     "inv-search-form": (submitted) => {
       submitted.preventDefault();
@@ -4062,6 +4074,74 @@ function showsInventoryItemPick(p) {
   return Boolean(p.showItemPicker || p.candidates?.length);
 }
 
+function inventoryContainerPickMarkup(p) {
+  if (!p.showContainerPicker) return "";
+  const typed = p.containerText || "";
+  const pickId = p.pickContainerId ?? "new";
+  const rows = (p.containerCandidates || []).slice(0, 3);
+  const options = [
+    ...rows.map((row) => ({
+      id: row.id,
+      title: row.name,
+      meta: row.place || "",
+      selected: pickId === row.id,
+    })),
+    ...(typed ? [{
+      id: "new",
+      title: `New container: ${typed}`,
+      meta: "",
+      selected: pickId === "new",
+    }] : []),
+  ];
+  if (!options.length) return "";
+  return `<div class="inv-pick" role="radiogroup" aria-label="Which container?">
+    <p class="inv-pick-label">Container</p>
+    ${options.map((opt) => `<button type="button" class="inv-pick-row${opt.selected ? " on" : ""}" data-action="inv-pick-container" data-id="${esc(opt.id)}" role="radio" aria-checked="${opt.selected ? "true" : "false"}">
+      <span class="inv-pick-title">${esc(opt.title)}</span>
+      ${opt.meta ? `<span class="inv-pick-meta">${esc(opt.meta)}</span>` : ""}
+    </button>`).join("")}
+  </div>`;
+}
+
+function inventoryPlacePickMarkup(p) {
+  if (!p.showPlacePicker && !p.needsPlace) return "";
+  const typed = p.placeText || "";
+  const pickId = p.pickPlaceId ?? "new";
+  const rows = (p.placeCandidates || []).slice(0, 3);
+  const options = [
+    ...rows.map((row) => ({
+      id: row.id,
+      title: row.name,
+      meta: "",
+      selected: pickId === row.id,
+    })),
+    ...(typed || p.needsPlace ? [{
+      id: "new",
+      title: typed ? `New place: ${typed}` : "New place",
+      meta: "",
+      selected: pickId === "new",
+    }] : []),
+  ];
+  if (!options.length) return "";
+  return `<div class="inv-pick" role="radiogroup" aria-label="Which place?">
+    <p class="inv-pick-label">Place</p>
+    ${options.map((opt) => `<button type="button" class="inv-pick-row${opt.selected ? " on" : ""}" data-action="inv-pick-place" data-id="${esc(opt.id)}" role="radio" aria-checked="${opt.selected ? "true" : "false"}">
+      <span class="inv-pick-title">${esc(opt.title)}</span>
+    </button>`).join("")}
+  </div>`;
+}
+
+function inventoryWhereConfirmFields(p) {
+  const chips = inventoryContainerPickMarkup(p) + inventoryPlacePickMarkup(p);
+  if (chips) {
+    return `<div class="inv-where-confirm">
+      ${chips}
+      <label class="visually-hidden">Location<input name="location" maxlength="160" value="${esc(p.location || "")}" /></label>
+    </div>`;
+  }
+  return locationField(p.location, { chipsWhenFilled: false, suggestions: p.locationSuggestions, placeholder: p.locationIsHere ? "Where’s “here”? Pick or type" : "e.g. Sticky stuff box · Walk-in" });
+}
+
 function inventoryItemPickMarkup(p) {
   const typed = p.typedName || p.itemText || p.name || "";
   const pickId = p.pickId ?? (p.itemId || "new");
@@ -4110,7 +4190,7 @@ function inventoryInlineConfirmMarkup(s) {
       ${inventoryItemPickMarkup(p)}
       ${!showsInventoryItemPick(p) && nameSuggestions.length ? `<div class="inv-chips" aria-label="Name suggestions">${nameSuggestions.map((name) => `<button type="button" class="inv-chip" data-action="inv-name-fill" data-extra="${esc(name)}">${esc(name)}</button>`).join("")}</div>` : ""}
     </div>
-    <div>${locationField(p.location, { chipsWhenFilled: false, suggestions: p.locationSuggestions, placeholder: p.locationIsHere ? "Where’s “here”? Pick or type" : "e.g. Cupboard upstairs › X box" })}</div>
+    <div>${inventoryWhereConfirmFields(p)}</div>
     ${stockField(p.stock)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || (matched?.note ?? ""))}" placeholder="e.g. About 3 left" /></label>
     <p class="form-error" id="form-error"></p>
@@ -4175,12 +4255,35 @@ function smartLine() {
   return "";
 }
 
+function inventoryBrowseMarkup() {
+  const places = inventory.places || [];
+  const containers = inventory.containers || [];
+  if (!places.length && !containers.length) return "";
+  const containersInPlace = inventoryBrowse.placeId
+    ? containers.filter((c) => c.placeId === inventoryBrowse.placeId)
+    : containers;
+  return `<div class="inv-browse">
+    <label class="inv-browse-field">Place<select data-action="inv-filter-place">
+      <option value="">All places</option>
+      ${places.map((place) => `<option value="${esc(place.id)}"${inventoryBrowse.placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
+    </select></label>
+    <label class="inv-browse-field">Container<select data-action="inv-filter-container">
+      <option value="">All containers</option>
+      ${containersInPlace.map((c) => `<option value="${esc(c.id)}"${inventoryBrowse.containerId === c.id ? " selected" : ""}>${esc(c.name)}${c.needsPlace ? " (no place yet)" : ""}</option>`).join("")}
+    </select></label>
+    ${inventoryBrowse.containerId ? `<button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(inventoryBrowse.containerId)}">Edit container</button>` : ""}
+  </div>`;
+}
+
 function itemsMarkup() {
-  const items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
-  if (!items.length) {
-    return `<section class="block">${emptyLines("Nothing listed yet. Use the box above to say where you’ve put something.", "inv-focus-quick", "Focus update box")}</section>`;
+  let items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
+  if (inventoryBrowse.placeId || inventoryBrowse.containerId) {
+    items = itemsInPlace(inventory, inventoryBrowse.placeId, inventoryBrowse.containerId);
   }
-  return `<section class="block">${items.map((item) => lineRow({
+  if (!items.length) {
+    return `${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above to say where you’ve put something.", "inv-focus-quick", "Focus update box")}</section>`;
+  }
+  return `${inventoryBrowseMarkup()}<section class="block">${items.map((item) => lineRow({
     edit: "inv-edit",
     id: item.id,
     title: item.name,
@@ -4394,6 +4497,7 @@ async function proposeInventoryUpdate(text) {
   proposal.understandingNote = smart.fallbackNote || "";
   proposal.aiProposals = smart.proposals || [proposal];
   finalizeInventoryProposal(proposal, inventory);
+  resolveLocationOnProposal(inventory, proposal);
   inventoryInlineUpdate = {
     ...inventoryInlineUpdate,
     phase: "confirm",
@@ -4542,7 +4646,7 @@ function inventoryUpdateForm() {
       ${inventoryItemPickMarkup(p)}
       ${!showsInventoryItemPick(p) && nameSuggestions.length ? `<div class="inv-chips" aria-label="Name suggestions">${nameSuggestions.map((name) => `<button type="button" class="inv-chip" data-action="inv-name-fill" data-extra="${esc(name)}">${esc(name)}</button>`).join("")}</div>` : ""}
     </div>
-    <div>${locationField(p.location, { chipsWhenFilled: false, suggestions: p.locationSuggestions, placeholder: p.locationIsHere ? "Where’s “here”? Pick or type" : "e.g. Cupboard upstairs › X box" })}</div>
+    <div>${inventoryWhereConfirmFields(p)}</div>
     ${stockField(p.stock)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || (matched?.note ?? ""))}" placeholder="e.g. About 3 left" /></label>
     <p class="form-error" id="form-error"></p>
@@ -4569,6 +4673,51 @@ function inventoryItemForm() {
     <button class="primary wide" type="submit">${item ? "Save" : "Add item"}</button>
     ${item ? `<button class="danger-link" type="button" data-action="inv-delete-from-form" data-id="${esc(item.id)}">Delete item</button>` : ""}
   </form>`;
+}
+
+function inventoryContainerForm() {
+  const c = findContainer(inventory, modal.containerId);
+  if (!c) return "";
+  const places = inventory.places || [];
+  return `<form id="inv-container-form">${modalHead("Container")}
+    <label>Name<input name="name" required maxlength="80" value="${esc(c.name)}" autocomplete="off" /></label>
+    <label>Place<select name="placeId">
+      <option value="">Not set yet</option>
+      ${places.map((place) => `<option value="${esc(place.id)}"${c.placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
+    </select></label>
+    ${c.legacyLocation ? `<p class="helper">Original wording: ${esc(c.legacyLocation)}</p>` : ""}
+    <p class="form-error" id="form-error"></p>
+    <button class="primary wide" type="submit">Save</button>
+  </form>`;
+}
+
+function saveInventoryContainer(event) {
+  event.preventDefault();
+  if (modal?.kind !== "inv-container") return;
+  const data = new FormData(event.target);
+  const name = String(data.get("name") || "").trim();
+  const placeId = String(data.get("placeId") || "");
+  const c = findContainer(inventory, modal.containerId);
+  if (!c || !name) return showFormError("Give the container a name.");
+  changeInventory(() => {
+    c.name = name.slice(0, 80);
+    c.updatedAt = new Date().toISOString();
+    if (placeId) moveContainerToPlace(inventory, c.id, placeId);
+    else {
+      c.placeId = null;
+      c.needsPlace = true;
+    }
+    syncItemLocationFields(inventory);
+  });
+  modal = null;
+  render();
+  showToast(`Updated ${name}`);
+}
+
+function openInventoryContainer(containerId) {
+  if (!findContainer(inventory, containerId)) return;
+  modal = { kind: "inv-container", containerId };
+  renderModal();
 }
 
 function openInventoryItem(id, name = "") {
@@ -4611,6 +4760,7 @@ function saveInventoryQuickConfirm(event) {
   snapshotInventoryForm();
   const p = inventoryInlineUpdate.proposal;
   if (!p.name.trim()) return showFormError("Give the item a name.");
+  applyProposalLocationPick(inventory, p);
   const learnAlias = p.heardItemName && normaliseItemKey(p.heardItemName) !== normaliseItemKey(p.name) ? p.heardItemName : "";
   const rows = p.aiProposals?.length > 1 ? p.aiProposals : [p];
   let existing = p.itemId ? inventoryItem(p.itemId) : null;
@@ -4629,7 +4779,9 @@ function saveInventoryQuickConfirm(event) {
       applyUpdate(inventory, {
         itemId: ex?.id || null,
         name: row.name,
-        location: row.location.trim() || ex?.location || "",
+        location: row.location?.trim() || ex?.location || "",
+        containerId: row.containerId || null,
+        placeId: row.placeId || null,
         stock: row.stock,
         note: row.note,
         learnAlias: alias,
@@ -4657,6 +4809,7 @@ function saveInventoryUpdate(event) {
   snapshotInventoryForm();
   const p = modal.proposal;
   if (!p.name.trim()) return showFormError("Give the item a name.");
+  applyProposalLocationPick(inventory, p);
   let existing = p.itemId ? inventoryItem(p.itemId) : null;
   if (!existing && !p.forceNew) {
     const found = findExistingByName(inventory, p.name);
@@ -4672,10 +4825,13 @@ function saveInventoryUpdate(event) {
         if (found) ex = found.item;
       }
       const alias = row === p ? learnAlias : "";
+      applyProposalLocationPick(inventory, row);
       applyUpdate(inventory, {
         itemId: ex?.id || null,
         name: row.name,
-        location: row.location.trim() || ex?.location || "",
+        location: row.location?.trim() || ex?.location || "",
+        containerId: row.containerId || null,
+        placeId: row.placeId || null,
         stock: row.stock,
         note: row.note,
         learnAlias: alias,
@@ -4825,6 +4981,26 @@ function handleInventoryClick(action, target, event) {
     input?.focus();
   }
   const pickCtx = activeInventoryUpdateProposal();
+  if (action === "inv-pick-container" && pickCtx?.proposal) {
+    event.preventDefault();
+    snapshotInventoryForm();
+    pickCtx.proposal.pickContainerId = id === "new" ? "new" : id;
+    applyProposalLocationPick(inventory, pickCtx.proposal);
+    if (inventoryInlineUpdate.phase === "confirm") render();
+    else renderModal({ focus: false });
+  }
+  if (action === "inv-pick-place" && pickCtx?.proposal) {
+    event.preventDefault();
+    snapshotInventoryForm();
+    pickCtx.proposal.pickPlaceId = id === "new" ? "new" : id;
+    applyProposalLocationPick(inventory, pickCtx.proposal);
+    if (inventoryInlineUpdate.phase === "confirm") render();
+    else renderModal({ focus: false });
+  }
+  if (action === "inv-edit-container" && id) {
+    event.preventDefault();
+    openInventoryContainer(id);
+  }
   if (action === "inv-pick" && pickCtx?.proposal) {
     event.preventDefault();
     snapshotInventoryForm();
@@ -4849,5 +5025,20 @@ function handleInventoryClick(action, target, event) {
   }
   if (action === "inv-delete-from-form") { event.preventDefault(); removeInventoryItem(id); }
 }
+
+document.addEventListener("change", (event) => {
+  const target = event.target.closest("[data-action]");
+  if (!target || !target.matches("select")) return;
+  const { action } = target.dataset;
+  if (action === "inv-filter-place") {
+    inventoryBrowse.placeId = target.value || "";
+    inventoryBrowse.containerId = "";
+    render();
+  }
+  if (action === "inv-filter-container") {
+    inventoryBrowse.containerId = target.value || "";
+    render();
+  }
+});
 
 bootApp();

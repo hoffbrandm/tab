@@ -21,6 +21,15 @@ import {
   rankItemsEnhanced,
 } from "./inventory-match.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
+import {
+  applyChangeLocation,
+  formatItemLocation,
+  listPlaceNames,
+  mergePlacesAndContainers,
+  resolveLocationOnProposal,
+  syncItemLocationFields,
+  upgradeInventoryModel,
+} from "./inventory-places.js";
 
 export {
   addMishearAlias,
@@ -47,8 +56,23 @@ export const LOW_STOCK_COUNT_THRESHOLD = 5;
 /* ------------------------------------------------------------------ model */
 
 export function emptyInventory() {
-  return { version: 1, items: [], deleted: [] };
+  return { version: 2, items: [], places: [], containers: [], deleted: [] };
 }
+
+export {
+  applyProposalLocationPick,
+  findContainer,
+  findPlace,
+  formatItemLocation,
+  itemsInPlace,
+  listContainers,
+  listPlaceNames,
+  moveContainerToPlace,
+  parseLegacyLocationParts,
+  resolveLocationOnProposal,
+  syncItemLocationFields,
+  upgradeInventoryModel,
+} from "./inventory-places.js";
 
 function cleanString(value, max) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -79,6 +103,9 @@ export function parseInventory(raw) {
       id,
       name,
       location: cleanString(item.location, 160),
+      legacyLocation: cleanString(item.legacyLocation, 160) || cleanString(item.location, 160),
+      containerId: cleanString(item.containerId, 80) || null,
+      placeId: cleanString(item.placeId, 80) || null,
       stock: STOCK_LEVELS.includes(item.stock) ? item.stock : "plenty",
       note: cleanString(item.note, 200),
       aliases: (Array.isArray(item.aliases) ? item.aliases : []).map((alias) => cleanString(alias, 60)).filter(Boolean).slice(0, 10),
@@ -102,6 +129,26 @@ export function parseInventory(raw) {
     if (!tombstones.has(id) || tombstones.get(id) < at) tombstones.set(id, at);
   }
   out.deleted = [...tombstones].map(([id, at]) => ({ id, at }));
+  out.places = Array.isArray(raw.places)
+    ? raw.places.filter((row) => row?.id && row?.name).map((row) => ({
+      id: cleanString(row.id, 80),
+      name: cleanString(row.name, 80),
+      createdAt: isoOr(row.createdAt, epoch),
+      updatedAt: isoOr(row.updatedAt, epoch),
+    }))
+    : [];
+  out.containers = Array.isArray(raw.containers)
+    ? raw.containers.filter((row) => row?.id && row?.name).map((row) => ({
+      id: cleanString(row.id, 80),
+      name: cleanString(row.name, 80),
+      placeId: cleanString(row.placeId, 80) || null,
+      needsPlace: Boolean(row.needsPlace),
+      legacyLocation: cleanString(row.legacyLocation, 160),
+      createdAt: isoOr(row.createdAt, epoch),
+      updatedAt: isoOr(row.updatedAt, epoch),
+    }))
+    : [];
+  upgradeInventoryModel(out);
   return out;
 }
 
@@ -113,6 +160,7 @@ export function mergeInventories(local, remote, now = new Date()) {
   const a = parseInventory(local);
   const b = parseInventory(remote);
   const cutoff = new Date(now.getTime() - TOMBSTONE_DAYS * 86400000).toISOString();
+  const { places, containers } = mergePlacesAndContainers(a, b);
   const tombs = new Map();
   for (const entry of [...a.deleted, ...b.deleted]) {
     if (entry.at < cutoff) continue;
@@ -127,7 +175,8 @@ export function mergeInventories(local, remote, now = new Date()) {
   // Keep the order the local copy had, with anything new from the other phone after it.
   const order = new Map(a.items.map((item, index) => [item.id, index]));
   items.sort((x, y) => (order.get(x.id) ?? 1e9) - (order.get(y.id) ?? 1e9));
-  return { version: 1, items, deleted: [...tombs].map(([id, at]) => ({ id, at })) };
+  const merged = { version: 2, places, containers, items, deleted: [...tombs].map(([id, at]) => ({ id, at })) };
+  return syncItemLocationFields(merged);
 }
 
 export function inventoryToContent(inventory) {
@@ -143,13 +192,15 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     const found = findExistingByName(inventory, change.name);
     if (found) existing = found.item;
   }
-  const location = cleanString(change.location, 160);
   const stock = STOCK_LEVELS.includes(change.stock) ? change.stock : "plenty";
   if (existing) {
     const before = structuredClone(existing);
     const nextName = cleanString(change.name, 80);
     if (nextName && normaliseItemKey(nextName) !== normaliseItemKey(existing.name)) existing.name = nextName;
-    if (change.location != null) existing.location = location;
+    if (change.location != null || change.containerId != null || change.placeId != null
+        || change.containerName || change.placeName) {
+      applyChangeLocation(inventory, change, existing, at);
+    }
     existing.stock = stock;
     if (change.note != null) existing.note = cleanString(change.note, 200);
     let aliases = Array.isArray(change.aliases) ? change.aliases : existing.aliases;
@@ -158,12 +209,17 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     if (Array.isArray(aliases)) existing.aliases = aliases.map((alias) => cleanString(alias, 60)).filter(Boolean).slice(0, 10);
     existing.updatedAt = at;
     existing.history = [{ at, location: existing.location, stock: existing.stock }, ...(existing.history || [])].slice(0, HISTORY_LIMIT);
+    syncItemLocationFields(inventory);
     return { item: existing, before };
   }
+  const location = cleanString(change.location, 160);
   const item = {
     id: id || `inv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     name: cleanString(change.name, 80) || "Unnamed item",
-    location,
+    location: "",
+    legacyLocation: location,
+    containerId: null,
+    placeId: null,
     stock,
     note: cleanString(change.note, 200),
     aliases: [
@@ -172,9 +228,12 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     ].filter(Boolean).slice(0, 10),
     createdAt: at,
     updatedAt: at,
-    history: [{ at, location, stock }],
+    history: [{ at, location: "", stock }],
   };
+  applyChangeLocation(inventory, change, item, at);
+  item.history[0].location = item.location;
   items.push(item);
+  syncItemLocationFields(inventory);
   return { item, before: null };
 }
 
@@ -202,10 +261,12 @@ export function shoppingList(inventory) {
     .sort((a, b) => rank[a.stock] - rank[b.stock] || a.name.localeCompare(b.name));
 }
 
-/** Every place things have been put, most recently used first. */
+/** Place names (rooms/areas), most recently used first. */
 export function knownLocations(inventory) {
+  const names = listPlaceNames(inventory || emptyInventory());
+  if (names.length) return names;
   const seen = new Map();
-  for (const item of inventory.items) {
+  for (const item of inventory?.items || []) {
     const entries = [{ at: item.updatedAt, location: item.location }, ...(item.history || [])];
     for (const entry of entries) {
       const location = cleanString(entry.location, 160);
@@ -601,7 +662,7 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   let note = "";
   if (count != null) note = `About ${count} left`;
   else if (stock?.vague === "half" || /\bhalf (?:a |the )?(?:box|pack)/.test(t)) note = "About half left";
-  return {
+  const proposal = {
     said,
     itemText,
     itemId: item?.id || null,
@@ -610,12 +671,13 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
     pronoun,
     ambiguous,
     needsSplit: detectNeedsSplit(said),
-    candidates: candidates.map((row) => ({ id: row.item.id, name: row.item.name, location: row.item.location, stock: row.item.stock, score: Number(row.score.toFixed(2)) })),
+    candidates: candidates.map((row) => ({ id: row.item.id, name: row.item.name, location: formatItemLocation(inventory || emptyInventory(), row.item), stock: row.item.stock, score: Number(row.score.toFixed(2)) })),
     location,
+    locationRaw,
     locationMatched: placed.matched,
     locationSuggestions: placed.suggestions,
     locationIsHere,
-    locationKept: Boolean(item && location && location === item.location && !locationRaw),
+    locationKept: Boolean(item && location && location === formatItemLocation(inventory || emptyInventory(), item) && !locationRaw),
     stock: level,
     stockHeard: Boolean(stock),
     stockPhrase: stock?.phrase || "",
@@ -623,6 +685,15 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
     note,
     tookOut,
   };
+  resolveLocationOnProposal(inventory || emptyInventory(), proposal);
+  if (proposal.locationIsHere) {
+    proposal.location = "";
+    proposal.containerText = "";
+    proposal.placeText = "";
+    proposal.showContainerPicker = false;
+    proposal.showPlacePicker = false;
+  }
+  return proposal;
 }
 
 /* -------------------------------------------------------- search parsing */
