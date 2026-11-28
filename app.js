@@ -109,6 +109,7 @@ import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./s
 import {
   applyProposalLocationPick,
   applyUpdate,
+  ensurePlace,
   consolidateInventory,
   emptyInventory,
   applyPickId,
@@ -185,6 +186,7 @@ let invSync = { name: "saved" };
 let invGeneration = 0;
 let inventoryView = "items";
 let inventoryBrowse = { placeId: "", containerId: "" };
+let inventoryPlaceFix = {};
 let inventorySearch = { text: "", found: null };
 let inventoryNearDupDismissed = new Set();
 let inventoryInlineUpdate = emptyQuickUpdateState();
@@ -4255,6 +4257,66 @@ function smartLine() {
   return "";
 }
 
+function containersNeedingPlace() {
+  return (inventory.containers || []).filter((c) => c.needsPlace && !c.placeId);
+}
+
+function inventoryContainersNeedPlaceMarkup() {
+  const rows = containersNeedingPlace();
+  if (!rows.length) return "";
+  const places = inventory.places || [];
+  return `<section class="block inv-needs-place" aria-label="Where is this box?">
+    <div class="section-heading"><h2>Where is this box?</h2></div>
+    ${rows.map((container) => {
+      const pickId = inventoryPlaceFix[container.id] ?? "";
+      const options = [
+        ...places.map((place) => ({
+          id: place.id,
+          title: place.name,
+          selected: pickId === place.id,
+        })),
+        { id: "new", title: "New place", selected: pickId === "new" },
+      ];
+      return `<div class="inv-needs-place-row" data-container="${esc(container.id)}">
+        <p class="inv-pick-label">${esc(container.name)}</p>
+        <div class="inv-pick" role="radiogroup" aria-label="Place for ${esc(container.name)}">
+          ${options.map((opt) => `<button type="button" class="inv-pick-row${opt.selected ? " on" : ""}" data-action="inv-fix-place-pick" data-id="${esc(container.id)}" data-extra="${esc(opt.id)}" role="radio" aria-checked="${opt.selected ? "true" : "false"}">
+            <span class="inv-pick-title">${esc(opt.title)}</span>
+          </button>`).join("")}
+        </div>
+        ${pickId === "new" ? `<label class="inv-new-place-label">Place name<input type="text" data-new-place-for="${esc(container.id)}" maxlength="80" value="" placeholder="e.g. Walk-in" enterkeyhint="done" /></label>` : ""}
+        <button type="button" class="primary wide inv-fix-place-save" data-action="inv-fix-place-save" data-id="${esc(container.id)}">Save place for this box</button>
+      </div>`;
+    }).join("")}
+  </section>`;
+}
+
+function saveContainerPlace(containerId) {
+  const pick = inventoryPlaceFix[containerId];
+  if (!pick) {
+    showToast("Pick a place first.");
+    return;
+  }
+  const input = document.querySelector(`[data-new-place-for="${containerId}"]`);
+  if (pick === "new" && !String(input?.value || "").trim()) {
+    showToast("Type a place name.");
+    return;
+  }
+  const ok = changeInventory(() => {
+    let placeId = pick;
+    if (pick === "new") {
+      const place = ensurePlace(inventory, String(input.value).trim(), new Date().toISOString());
+      placeId = place.id;
+    }
+    moveContainerToPlace(inventory, containerId, placeId);
+    syncItemLocationFields(inventory);
+  });
+  if (!ok) return;
+  delete inventoryPlaceFix[containerId];
+  render();
+  showToast("Place saved for box.");
+}
+
 function inventoryBrowseMarkup() {
   const places = inventory.places || [];
   const containers = inventory.containers || [];
@@ -4281,9 +4343,9 @@ function itemsMarkup() {
     items = itemsInPlace(inventory, inventoryBrowse.placeId, inventoryBrowse.containerId);
   }
   if (!items.length) {
-    return `${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above to say where you’ve put something.", "inv-focus-quick", "Focus update box")}</section>`;
+    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above to say where you’ve put something.", "inv-focus-quick", "Focus update box")}</section>`;
   }
-  return `${inventoryBrowseMarkup()}<section class="block">${items.map((item) => lineRow({
+  return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${items.map((item) => lineRow({
     edit: "inv-edit",
     id: item.id,
     title: item.name,
@@ -5000,6 +5062,15 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-edit-container" && id) {
     event.preventDefault();
     openInventoryContainer(id);
+  }
+  if (action === "inv-fix-place-pick" && id && extra) {
+    event.preventDefault();
+    inventoryPlaceFix[id] = extra;
+    render();
+  }
+  if (action === "inv-fix-place-save" && id) {
+    event.preventDefault();
+    saveContainerPlace(id);
   }
   if (action === "inv-pick" && pickCtx?.proposal) {
     event.preventDefault();

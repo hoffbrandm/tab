@@ -279,11 +279,21 @@ export function attachItemLocation(inventory, item, { containerId, placeId, cont
 
 /** Resolve spoken / formatted location text onto proposal fields. */
 export function resolveLocationOnProposal(inventory, proposal) {
-  const raw = proposal.locationRaw || proposal.location || "";
-  const formatted = proposal.location || "";
-  const parts = parseLegacyLocationParts(formatted || raw);
-  proposal.containerText = parts.containerName;
-  proposal.placeText = parts.placeName;
+  let parts;
+  if (proposal.containerText || proposal.placeText) {
+    parts = {
+      containerName: String(proposal.containerText || "").trim(),
+      placeName: String(proposal.placeText || "").trim(),
+      legacy: proposal.location || "",
+      needsPlace: Boolean(proposal.containerText && !proposal.placeText),
+    };
+  } else {
+    const raw = proposal.locationRaw || proposal.location || "";
+    const formatted = proposal.location || "";
+    parts = parseLegacyLocationParts(formatted || raw);
+    proposal.containerText = parts.containerName;
+    proposal.placeText = parts.placeName;
+  }
   proposal.needsPlace = parts.needsPlace && !parts.placeName;
 
   const ranked = rankContainers(parts.containerName, inventory);

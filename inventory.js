@@ -61,6 +61,7 @@ export function emptyInventory() {
 
 export {
   applyProposalLocationPick,
+  ensurePlace,
   findContainer,
   findPlace,
   formatItemLocation,

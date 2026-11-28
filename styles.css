@@ -1813,6 +1813,29 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   font-weight: 700;
   flex: 1 1 140px;
 }
+.inv-needs-place { margin-bottom: 12px; }
+.inv-needs-place-row {
+  padding: 12px 0;
+  border-bottom: 1px solid #e4e3dd;
+}
+.inv-needs-place-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.inv-new-place-label {
+  display: block;
+  margin: 8px 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.inv-new-place-label input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  font-size: 1rem;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid #d7d6d0;
+}
+.inv-fix-place-save { margin-top: 10px; }
 .inv-browse-field select {
   min-height: 44px;
   font-size: 1rem;
