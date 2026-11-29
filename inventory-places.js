@@ -4,7 +4,7 @@
 
 import { cleanupItemNames } from "./inventory-name-cleanup.js";
 import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
-import { rankItemsEnhanced, normaliseItemKey } from "./inventory-match.js";
+import { itemSimilarityScore, rankItemsEnhanced, normaliseItemKey } from "./inventory-match.js";
 
 const ROOM_WORDS = /\b(?:upstairs|downstairs|loft|attic|garage|shed|kitchen|utility|hall|hallway|landing|bathroom|ensuite|en suite|bedroom|nursery|office|study|lounge|living room|dining room|playroom|conservatory|garden|porch|cellar|basement|walk[-\s]?in|car|boot|room)\b/;
 const FURNITURE_WORDS = /\b(?:cupboard|wardrobe|closet|cabinet|shelf|shelves|shelving|unit|dresser|desk|sideboard|chest|bookcase|rack|fridge|freezer|larder|pantry|airing|stairs|sink|bed|table|counter|worktop|island|cot|sofa)\b/;
@@ -119,6 +119,39 @@ function containerKey(name) {
   return locationEntityKey(name) || normaliseItemKey(name);
 }
 
+/** Fuzzy identity for spoken box names (spare/spares/parts, ethanet, leading “e”). */
+export function containerSemanticKey(name) {
+  let t = String(name || "").toLowerCase().replace(/\s+/g, " ").trim();
+  t = t.replace(/^(?:the|a|an)\s+/, "");
+  if (!t) return "";
+  t = t.replace(/\be\s+ethanet\b/g, "ethernet");
+  t = t.replace(/\bethanet\b/g, "ethernet");
+  let isBox = /\b(?:box|drawer|tub|crate|bag|bin)\b/.test(t);
+  if (!isBox && /\b(?:spare parts|spares?)\b/.test(t)) isBox = true;
+  let head = t.replace(/\s+(?:box|drawer|tub|crate|bag|bin)\s*$/, "").trim();
+  head = head.replace(/\bspare parts\b/g, " ");
+  head = head.replace(/\bspares\b/g, " ");
+  head = head.replace(/\bspare\b/g, " ");
+  head = head.replace(/\bparts\b/g, " ");
+  head = head.replace(/\s+/g, " ").trim();
+  if (!head) return isBox ? "box" : t;
+  return isBox ? `${head} box` : head;
+}
+
+function findContainerBySemantic(inventory, name, placeId = undefined) {
+  const target = containerSemanticKey(name);
+  if (!target) return null;
+  const matches = (inventory.containers || []).filter((row) => {
+    if (containerSemanticKey(row.name) !== target) return false;
+    if (placeId !== undefined && placeId !== null) return row.placeId === placeId;
+    if (placeId === null) return !row.placeId;
+    return true;
+  });
+  if (!matches.length) return null;
+  if (placeId) return matches[0];
+  return matches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+}
+
 function findPlaceByName(inventory, name) {
   const key = placeKey(name);
   return (inventory.places || []).find((row) => placeKey(row.name) === key) || null;
@@ -175,7 +208,7 @@ export function dedupeInventoryLocations(inventory, { now = new Date() } = {}) {
   const containerByKey = new Map();
   for (const container of containersSorted) {
     const pid = remapPlaceId(container.placeId) || (container.placeId ? container.placeId : null);
-    const mergeKey = pid ? `${containerKey(container.name)}|${pid}` : containerKey(container.name);
+    const mergeKey = pid ? `${containerSemanticKey(container.name)}|${pid}` : containerSemanticKey(container.name);
     const kept = containerByKey.get(mergeKey);
     if (!kept) {
       container.placeId = pid;
@@ -258,9 +291,13 @@ export function ensureContainer(inventory, { name, placeId = null, needsPlace = 
   const display = formatDisplayName(name);
   const key = containerKey(display);
   let container = null;
-  if (placeId) container = findContainerByName(inventory, display, placeId);
-  else {
-    container = (inventory.containers || []).find((row) => containerKey(row.name) === key && (!row.placeId || row.needsPlace));
+  if (placeId) {
+    container = findContainerByName(inventory, display, placeId) || findContainerBySemantic(inventory, display, placeId);
+  } else {
+    container = findContainerBySemantic(inventory, display);
+    if (!container) {
+      container = (inventory.containers || []).find((row) => containerKey(row.name) === key && (!row.placeId || row.needsPlace));
+    }
     if (!container) {
       container = (inventory.containers || []).find((row) => containerKey(row.name) === key);
     }
@@ -376,8 +413,22 @@ export function listContainers(inventory) {
 }
 
 export function rankContainers(text, inventory) {
-  const rows = (inventory.containers || []).map((c) => ({ id: c.id, name: c.name, location: placeDisplayName(inventory, c.placeId), stock: "plenty" }));
-  return rankItemsEnhanced(text, rows).slice(0, 4);
+  const query = String(text || "").trim();
+  const queryKey = containerSemanticKey(query);
+  return (inventory.containers || [])
+    .map((c) => {
+      const pseudo = { name: c.name, aliases: [], location: "", stock: "plenty" };
+      let score = itemSimilarityScore(query, pseudo);
+      const rowKey = containerSemanticKey(c.name);
+      if (queryKey && rowKey === queryKey) score = Math.max(score, 0.96);
+      else if (queryKey && rowKey && queryKey.replace(/\s+box$/, "") === rowKey.replace(/\s+box$/, "")) {
+        score = Math.max(score, 0.88);
+      }
+      return { item: { id: c.id, name: c.name, location: placeDisplayName(inventory, c.placeId) }, score };
+    })
+    .filter((row) => row.score > 0.32)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
 }
 
 export function rankPlaces(text, inventory) {
