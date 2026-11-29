@@ -43,7 +43,11 @@ select:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 36px;
+  min-height: 44px;
+}
+.topbar .text-button {
+  min-height: 44px;
+  padding: 10px 4px;
 }
 
 .wordmark {
@@ -65,9 +69,13 @@ select:focus-visible {
 
 .back {
   font-size: 2.2rem;
-  line-height: 0.6;
+  line-height: 1;
   color: var(--ink);
-  width: 36px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center start;
   text-align: left;
 }
 
@@ -236,13 +244,17 @@ select:focus-visible {
 .section-heading {
   padding: 20px 0 10px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
 }
 .section-heading h2 {
   margin: 0;
   letter-spacing: -0.035em;
   font-size: 1.12rem;
+}
+.section-heading .text-button {
+  min-height: 44px;
+  padding: 8px 0;
 }
 .section-heading span,
 .transaction-date { color: var(--muted); font-size: 0.76rem; }
@@ -387,7 +399,7 @@ select:focus-visible {
   overscroll-behavior: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: 8px;
+  padding-bottom: 24px;
   display: grid;
   gap: 17px;
   align-content: start;
@@ -438,8 +450,9 @@ body[data-sheet-scroll-lock="1"] {
   border: 0;
   background: #e6e6e0;
   border-radius: 50%;
-  width: 35px;
-  height: 35px;
+  width: 44px;
+  height: 44px;
+  flex: none;
   font-size: 1.6rem;
   line-height: 1;
   color: #48504b;
@@ -1997,6 +2010,17 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   margin: 0;
   align-self: center;
   text-align: right;
+}
+@media (max-width: 420px) {
+  .inv-actions {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .inv-actions .inv-settings-link {
+    min-height: 44px;
+    padding: 10px 2px 2px;
+    text-align: left;
+  }
 }
 .inv-browse-field {
   display: flex;
