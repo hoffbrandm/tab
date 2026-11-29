@@ -9,7 +9,7 @@ import { understandUpdate } from "../inventory.js";
 import { understandUpdateSmart } from "../inventory-ai.js";
 
 test("inline update placeholder is set for the top box", () => {
-  assert.match(INV_QUICK_PLACEHOLDER, /^Add:/);
+  assert.match(INV_QUICK_PLACEHOLDER, /Search or say/);
 });
 
 test("emptyQuickUpdateState starts idle with no proposal", () => {
