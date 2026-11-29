@@ -359,13 +359,59 @@ select:focus-visible {
   z-index: 1;
   background: var(--card);
   width: 100%;
-  max-height: 92dvh;
-  overflow: auto;
+  max-height: min(92dvh, 100%);
+  max-height: min(92dvh, 100dvh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: 25px 25px 0 0;
-  padding: 24px 20px calc(25px + env(safe-area-inset-bottom));
+  padding: 24px 20px 0;
   box-shadow: var(--shadow);
   animation: rise 0.22s ease-out;
 }
+.modal form,
+.modal .delete-confirm {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(92dvh - 72px);
+  gap: 0;
+}
+.modal .sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 8px;
+  display: grid;
+  gap: 17px;
+  align-content: start;
+}
+.modal .sheet-save-bar {
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 -20px;
+  padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, var(--card) 28%);
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.sheet-save-bar--dirty .primary.wide,
+.sheet-save-bar--dirty .primary {
+  box-shadow: 0 0 0 2px var(--green), 0 4px 14px rgba(36, 107, 76, 0.28);
+}
+.sheet-save-bar .confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+}
+.sheet-save-bar .primary.wide { width: 100%; margin: 0; }
 body.modal-open #app {
   pointer-events: none;
 }
@@ -391,7 +437,7 @@ body.modal-open #app {
   line-height: 1;
   color: #48504b;
 }
-.modal form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 17px; }
+.modal form:not([data-sheet-enhanced]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 17px; }
 
 /* Block, not grid. As a grid every child became its own row, so the inline
    "optional" marker dropped onto a line of its own and every optional field
@@ -1590,18 +1636,38 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   min-height: 44px;
 }
 .inv-inline-confirm {
-  margin: 10px 0 14px;
-  padding: 14px 14px 16px;
+  margin: 10px 0 calc(14px + env(safe-area-inset-bottom));
+  padding: 14px 14px 0;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: 75vh;
+  overflow: hidden;
+}
+.inv-inline-confirm[data-sheet-enhanced] { gap: 0; }
+.inv-inline-confirm .sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: grid;
   gap: 14px;
+  padding-bottom: 8px;
+}
+.inv-inline-confirm .sheet-save-bar {
+  flex: none;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, var(--card) 24%);
+  display: grid;
+  gap: 10px;
 }
 .inv-inline-confirm-actions {
   display: grid;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: 0;
 }
 .inv-progress { margin: 8px 0 0; }
 .inv-actions {
