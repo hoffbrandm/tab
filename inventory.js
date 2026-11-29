@@ -23,6 +23,7 @@ import {
 import { modelTokensConflict } from "./inventory-model-tokens.js";
 import {
   applyChangeLocation,
+  resolveLocationText,
   dedupeInventoryLocations,
   formatItemLocation,
   listPlaceNames,
@@ -75,6 +76,7 @@ export {
   moveContainerToPlace,
   parseLegacyLocationParts,
   resolveLocationOnProposal,
+  resolveLocationText,
   syncItemLocationFields,
   upgradeInventoryModel,
 } from "./inventory-places.js";

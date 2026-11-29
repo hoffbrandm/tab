@@ -4129,7 +4129,7 @@ function inventoryContainerPickMarkup(p) {
       meta: row.place || "",
       selected: pickId === row.id,
     })),
-    ...(typed ? [{
+    ...(typed && (pickId === "new" || !rows.some((row) => Number(row.score) >= 0.78)) ? [{
       id: "new",
       title: `New container: ${typed}`,
       meta: "",
@@ -4158,9 +4158,9 @@ function inventoryPlacePickMarkup(p) {
       meta: "",
       selected: pickId === row.id,
     })),
-    ...(typed || p.needsPlace ? [{
+    ...((p.needsPlace && pickId === "new") || (typed && pickId === "new" && !rows.some((row) => Number(row.score) >= 0.88)) ? [{
       id: "new",
-      title: typed ? `New place: ${typed}` : "New place",
+      title: typed ? `New room: ${typed}` : "New room",
       meta: "",
       selected: pickId === "new",
     }] : []),
@@ -4855,6 +4855,11 @@ function openInventoryItem(id, name = "") {
   renderModal();
 }
 
+function revealNewInventoryItem() {
+  inventoryBrowse.filter = "";
+  inventoryView = "items";
+}
+
 function saveInventoryChange(change, verb) {
   let saved = null;
   const ok = changeInventory(() => {
@@ -4864,6 +4869,7 @@ function saveInventoryChange(change, verb) {
   });
   if (!ok || !saved) return;
   lastInventoryItemId = saved.id;
+  revealNewInventoryItem();
   modal = null;
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
@@ -4915,6 +4921,7 @@ function saveInventoryQuickConfirm(event) {
   });
   if (!ok) return;
   lastInventoryItemId = inventory.items.at(-1)?.id || lastInventoryItemId;
+  revealNewInventoryItem();
   resetInlineInventoryUpdate();
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
@@ -4965,6 +4972,7 @@ function saveInventoryUpdate(event) {
   });
   if (!ok) return;
   lastInventoryItemId = inventory.items.at(-1)?.id || lastInventoryItemId;
+  revealNewInventoryItem();
   modal = null;
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
