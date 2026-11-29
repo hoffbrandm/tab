@@ -4927,6 +4927,7 @@ function openInventoryItem(id, name = "") {
 function revealNewInventoryItem() {
   inventoryBrowse.filter = "";
   inventoryView = "items";
+  inventorySearch = { text: "", found: null };
 }
 
 function saveInventoryChange(change, verb) {

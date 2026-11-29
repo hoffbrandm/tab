@@ -483,8 +483,10 @@ export function resolveLocationOnProposal(inventory, proposal) {
   proposal.containerId = containerId;
   proposal.placeId = placeId;
 
-  proposal.showContainerPicker = Boolean(parts.containerName || ranked.length);
-  proposal.showPlacePicker = Boolean(proposal.needsPlace || (parts.placeName && !placeId));
+  const containerResolved = pickContainer !== "new" && Boolean(containerId);
+  const placeResolved = Boolean(placeId);
+  proposal.showContainerPicker = Boolean(parts.containerName) && !containerResolved;
+  proposal.showPlacePicker = Boolean(proposal.needsPlace || parts.placeName) && !placeResolved;
 
   if (containerId) {
     const c = findContainer(inventory, containerId);

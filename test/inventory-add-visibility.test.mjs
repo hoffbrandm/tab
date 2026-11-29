@@ -54,6 +54,35 @@ test("new item is hidden by room filter but exists in full list", () => {
   assert.equal(itemsInPlace(inv, "p-garage", "").some((row) => row.id === item.id), true);
 });
 
+test("revealNewInventoryItem state: filter and active search would hide a new row", () => {
+  const inv = parseInventory({
+    version: 2,
+    places: [
+      { id: "p-office", name: "Office", createdAt: at, updatedAt: at },
+      { id: "p-garage", name: "Garage", createdAt: at, updatedAt: at },
+    ],
+    containers: [{
+      id: "c-electrical",
+      name: "Electrical box",
+      placeId: "p-garage",
+      needsPlace: false,
+      createdAt: at,
+      updatedAt: at,
+    }],
+    items: [],
+  });
+  const { item } = applyUpdate(inv, {
+    name: "Two gang socket",
+    location: "Electrical",
+    stock: "plenty",
+    forceNew: true,
+  });
+  const officeOnly = itemsInPlace(inv, "p-office", "");
+  assert.equal(officeOnly.some((row) => row.id === item.id), false);
+  assert.ok(itemsInPlace(inv, "", "").some((row) => row.id === item.id));
+  assert.match(item.location, /Electrical box/);
+});
+
 test("new manual add survives gist merge against empty remote", () => {
   const inv = parseInventory({ version: 2, items: [], places: [], containers: [] });
   const { item } = applyUpdate(inv, {

@@ -4,6 +4,7 @@ import {
   formatItemLocation,
   moveContainerToPlace,
   parseLegacyLocationParts,
+  resolveLocationOnProposal,
   upgradeInventoryModel,
 } from "../inventory-places.js";
 import { parseInventory, understandUpdate } from "../inventory.js";
@@ -43,6 +44,53 @@ test("upgradeInventoryModel migrates fake gist without losing legacy", () => {
   assert.equal(container.needsPlace, true);
   const stats = upgradeInventoryModel({ ...inv, version: 1, places: [], containers: [] });
   assert.equal(stats.itemsTotal, 4);
+});
+
+test("resolveLocationOnProposal: the electrical box picks existing container and garage", () => {
+  const inv = parseInventory({
+    version: 2,
+    places: [{ id: "p1", name: "Garage", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
+    containers: [{
+      id: "c1",
+      name: "Electrical box",
+      placeId: "p1",
+      needsPlace: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }],
+    items: [],
+  });
+  const proposal = { locationRaw: "in the electrical box", location: "the electrical box" };
+  resolveLocationOnProposal(inv, proposal);
+  assert.equal(proposal.pickContainerId, "c1");
+  assert.equal(proposal.pickPlaceId, "p1");
+  assert.equal(proposal.placeId, "p1");
+  assert.equal(proposal.showContainerPicker, false);
+  assert.equal(proposal.showPlacePicker, false);
+  assert.match(proposal.location, /Electrical box · Garage/);
+});
+
+test("understandUpdate electrical box utterance does not offer container picker", () => {
+  const inv = parseInventory({
+    version: 2,
+    places: [{ id: "p1", name: "Garage", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
+    containers: [{
+      id: "c1",
+      name: "Electrical box",
+      placeId: "p1",
+      needsPlace: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }],
+    items: [],
+  });
+  const got = understandUpdate("Two gang socket in the electrical box, three of them", inv, {});
+  assert.equal(got.pickContainerId, "c1");
+  assert.equal(got.pickPlaceId, "p1");
+  assert.equal(got.showContainerPicker, false);
+  assert.equal(got.showPlacePicker, false);
+  assert.equal(got.name, "Two gang socket");
+  assert.equal(got.count, 3);
 });
 
 test("understandUpdate sticky box in walk-in", () => {

@@ -53,7 +53,6 @@ test("WebKit: 2016 batteries confirm shows picker vs CR2032 at 390px", async (t)
   );
   await page.getByRole("button", { name: /add by hand/i }).click();
   await page.fill('#modal-root input[name="name"]', "CR2032 batteries");
-  await page.fill('#modal-root input[name="location"]', "Kitchen drawer");
   await page.locator('#modal-root button[type="submit"]').click();
   await page.locator("#inv-item-form").waitFor({ state: "detached", timeout: 10000 });
   await page.getByRole("button", { name: /CR2032 batteries/i }).first().waitFor({ state: "visible", timeout: 5000 });
