@@ -23,6 +23,7 @@ import {
 import { modelTokensConflict } from "./inventory-model-tokens.js";
 import {
   applyChangeLocation,
+  dedupeInventoryLocations,
   formatItemLocation,
   listPlaceNames,
   mergePlacesAndContainers,
@@ -61,6 +62,8 @@ export function emptyInventory() {
 
 export {
   applyProposalLocationPick,
+  dedupeInventoryLocations,
+  distinctPlaces,
   ensurePlace,
   findContainer,
   findPlace,
@@ -68,6 +71,7 @@ export {
   itemsInPlace,
   listContainers,
   listPlaceNames,
+  locationFilterOptions,
   moveContainerToPlace,
   parseLegacyLocationParts,
   resolveLocationOnProposal,
@@ -177,6 +181,7 @@ export function mergeInventories(local, remote, now = new Date()) {
   const order = new Map(a.items.map((item, index) => [item.id, index]));
   items.sort((x, y) => (order.get(x.id) ?? 1e9) - (order.get(y.id) ?? 1e9));
   const merged = { version: 2, places, containers, items, deleted: [...tombs].map(([id, at]) => ({ id, at })) };
+  dedupeInventoryLocations(merged, { now });
   return syncItemLocationFields(merged);
 }
 

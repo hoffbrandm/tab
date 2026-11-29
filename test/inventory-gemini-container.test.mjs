@@ -61,3 +61,29 @@ test("moveContainerToPlace clears needsPlace", () => {
   assert.equal(inv.containers[0].needsPlace, false);
   assert.match(inv.items[0].location, /Kitchen drawer · Hall/);
 });
+
+test("aiChangeToProposal: container only resolves stored room", () => {
+  const inv = parseInventory({
+    version: 2,
+    items: [],
+    places: [{ id: "p1", name: "Playroom", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
+    containers: [{
+      id: "c1",
+      name: "Dad drawer",
+      placeId: "p1",
+      needsPlace: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }],
+  });
+  const p = aiChangeToProposal({
+    action: "move",
+    item: "Tape",
+    container: "Dad drawer",
+    place: [],
+    stock: "unchanged",
+    note: "",
+  }, inv, "put the tape in the dad drawer");
+  assert.match(p.location, /Dad drawer · Playroom/);
+  assert.equal(p.needsPlace, false);
+});

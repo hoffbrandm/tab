@@ -111,16 +111,20 @@ import {
   applyUpdate,
   ensurePlace,
   consolidateInventory,
+  dedupeInventoryLocations,
   emptyInventory,
+  parseInventory,
   applyPickId,
   finalizeInventoryProposal,
   findContainer,
   findExistingByName,
   findPlace,
   formatItemLocation,
+  distinctPlaces,
   itemsInPlace,
   knownLocations,
   listPlaceNames,
+  locationFilterOptions,
   moveContainerToPlace,
   resolveLocationOnProposal,
   mergeInventories,
@@ -185,8 +189,15 @@ let inventoryClient = null;
 let invSync = { name: "saved" };
 let invGeneration = 0;
 let inventoryView = "items";
-let inventoryBrowse = { placeId: "", containerId: "" };
-let inventoryPlaceFix = {};
+let inventoryBrowse = { filter: "" };
+
+function parseLocationFilter(filter) {
+  if (!filter) return { placeId: "", containerId: "" };
+  const [kind, id] = String(filter).split(":");
+  if (kind === "place" && id) return { placeId: id, containerId: "" };
+  if (kind === "container" && id) return { placeId: "", containerId: id };
+  return { placeId: "", containerId: "" };
+}
 let inventorySearch = { text: "", found: null };
 let inventoryNearDupDismissed = new Set();
 let inventoryInlineUpdate = emptyQuickUpdateState();
@@ -1730,6 +1741,7 @@ function modalMarkup() {
     "inv-update": inventoryUpdateForm,
     "inv-item": inventoryItemForm,
     "inv-container": inventoryContainerForm,
+    "inv-locations": inventoryLocationsForm,
     "inv-ai-settings": inventoryAiSettingsForm,
   };
   return kinds[modal.kind] ? kinds[modal.kind]() : "";
@@ -2508,6 +2520,14 @@ function askDelete(target, id, label, copy) {
   renderModal();
 }
 
+function testInventorySeed() {
+  try {
+    const raw = sessionStorage.getItem("tab.test.inventory");
+    if (raw) return parseInventory(JSON.parse(raw));
+  } catch { /* ignore */ }
+  return undefined;
+}
+
 function openLocalWorkbook() {
   localSession = true;
   session = { login: "local", token: "" };
@@ -2518,7 +2538,7 @@ function openLocalWorkbook() {
   };
   store = emptyStore();
   gistId = "local";
-  inventoryClient = createMemoryInventoryStore();
+  inventoryClient = createMemoryInventoryStore(testInventorySeed());
   loadInventory();
   boot = { name: "ready" };
   sync = { name: "local" };
@@ -4264,83 +4284,103 @@ function containersNeedingPlace() {
 function inventoryContainersNeedPlaceMarkup() {
   const rows = containersNeedingPlace();
   if (!rows.length) return "";
-  const places = inventory.places || [];
-  return `<section class="block inv-needs-place" aria-label="Where is this box?">
-    <div class="section-heading"><h2>Where is this box?</h2></div>
-    ${rows.map((container) => {
-      const pickId = inventoryPlaceFix[container.id] ?? "";
-      const options = [
-        ...places.map((place) => ({
-          id: place.id,
-          title: place.name,
-          selected: pickId === place.id,
-        })),
-        { id: "new", title: "New place", selected: pickId === "new" },
-      ];
-      return `<div class="inv-needs-place-row" data-container="${esc(container.id)}">
-        <p class="inv-pick-label">${esc(container.name)}</p>
-        <div class="inv-pick" role="radiogroup" aria-label="Place for ${esc(container.name)}">
-          ${options.map((opt) => `<button type="button" class="inv-pick-row${opt.selected ? " on" : ""}" data-action="inv-fix-place-pick" data-id="${esc(container.id)}" data-extra="${esc(opt.id)}" role="radio" aria-checked="${opt.selected ? "true" : "false"}">
-            <span class="inv-pick-title">${esc(opt.title)}</span>
-          </button>`).join("")}
-        </div>
-        ${pickId === "new" ? `<label class="inv-new-place-label">Place name<input type="text" data-new-place-for="${esc(container.id)}" maxlength="80" value="" placeholder="e.g. Walk-in" enterkeyhint="done" /></label>` : ""}
-        <button type="button" class="primary wide inv-fix-place-save" data-action="inv-fix-place-save" data-id="${esc(container.id)}">Save place for this box</button>
-      </div>`;
-    }).join("")}
-  </section>`;
+  const places = distinctPlaces(inventory);
+  return `<details class="inv-unplaced">
+    <summary>${rows.length} box${rows.length > 1 ? "es" : ""} need a room</summary>
+    ${rows.map((container) => `<div class="inv-unplaced-row">
+      <label class="inv-unplaced-label"><strong>${esc(container.name)}</strong> — which room?
+        <select data-action="inv-fix-place-select" data-id="${esc(container.id)}" class="inv-unplaced-select">
+          <option value="">Choose…</option>
+          ${places.map((place) => `<option value="${esc(place.id)}">${esc(place.name)}</option>`).join("")}
+          <option value="__new__">New room…</option>
+        </select>
+      </label>
+      <input type="text" class="inv-unplaced-new" data-new-place-for="${esc(container.id)}" maxlength="80" placeholder="Room name" hidden />
+      <button type="button" class="secondary inv-unplaced-save" data-action="inv-fix-place-save" data-id="${esc(container.id)}">Save</button>
+    </div>`).join("")}
+  </details>`;
 }
 
 function saveContainerPlace(containerId) {
-  const pick = inventoryPlaceFix[containerId];
+  const select = document.querySelector(`select[data-action="inv-fix-place-select"][data-id="${containerId}"]`);
+  const pick = select?.value || "";
   if (!pick) {
-    showToast("Pick a place first.");
+    showToast("Pick a room first.");
     return;
   }
   const input = document.querySelector(`[data-new-place-for="${containerId}"]`);
-  if (pick === "new" && !String(input?.value || "").trim()) {
-    showToast("Type a place name.");
+  if (pick === "__new__" && !String(input?.value || "").trim()) {
+    showToast("Type a room name.");
     return;
   }
   const ok = changeInventory(() => {
     let placeId = pick;
-    if (pick === "new") {
+    if (pick === "__new__") {
       const place = ensurePlace(inventory, String(input.value).trim(), new Date().toISOString());
       placeId = place.id;
     }
     moveContainerToPlace(inventory, containerId, placeId);
     syncItemLocationFields(inventory);
+    dedupeInventoryLocations(inventory);
   });
   if (!ok) return;
-  delete inventoryPlaceFix[containerId];
   render();
-  showToast("Place saved for box.");
+  showToast("Room saved for box.");
+  inventoryQueue.schedule();
 }
 
 function inventoryBrowseMarkup() {
-  const places = inventory.places || [];
-  const containers = inventory.containers || [];
-  if (!places.length && !containers.length) return "";
-  const containersInPlace = inventoryBrowse.placeId
-    ? containers.filter((c) => c.placeId === inventoryBrowse.placeId)
-    : containers;
+  const { rooms, boxes } = locationFilterOptions(inventory);
+  if (!rooms.length && !boxes.length) return "";
+  const selected = inventoryBrowse.filter || "";
   return `<div class="inv-browse">
-    <label class="inv-browse-field">Place<select data-action="inv-filter-place">
-      <option value="">All places</option>
-      ${places.map((place) => `<option value="${esc(place.id)}"${inventoryBrowse.placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
-    </select></label>
-    <label class="inv-browse-field">Container<select data-action="inv-filter-container">
-      <option value="">All containers</option>
-      ${containersInPlace.map((c) => `<option value="${esc(c.id)}"${inventoryBrowse.containerId === c.id ? " selected" : ""}>${esc(c.name)}${c.needsPlace ? " (no place yet)" : ""}</option>`).join("")}
-    </select></label>
-    ${inventoryBrowse.containerId ? `<button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(inventoryBrowse.containerId)}">Edit container</button>` : ""}
+    <label class="inv-browse-field">Location
+      <select data-action="inv-filter-location">
+        <option value=""${selected === "" ? " selected" : ""}>Everything</option>
+        ${rooms.length ? `<optgroup label="Rooms">
+          ${rooms.map((row) => `<option value="place:${esc(row.id)}"${selected === `place:${row.id}` ? " selected" : ""}>${esc(row.label)}</option>`).join("")}
+        </optgroup>` : ""}
+        ${boxes.length ? `<optgroup label="Boxes">
+          ${boxes.map((row) => `<option value="container:${esc(row.id)}"${selected === `container:${row.id}` ? " selected" : ""}>${esc(row.label)}</option>`).join("")}
+        </optgroup>` : ""}
+      </select>
+    </label>
+    <button type="button" class="text-button" data-action="inv-locations-manage">Rooms & boxes</button>
   </div>`;
+}
+
+function openInventoryLocations() {
+  modal = { kind: "inv-locations" };
+  renderModal();
+}
+
+function inventoryLocationsForm() {
+  const places = distinctPlaces(inventory);
+  const containers = inventory.containers || [];
+  const loose = containers.filter((c) => !c.placeId);
+  return `<form id="inv-locations-form">${modalHead("Rooms & boxes")}
+    <p class="helper">Rooms are primary; boxes sit inside a room. Tap a box to move or rename it.</p>
+    ${places.map((place) => {
+      const kids = containers.filter((c) => c.placeId === place.id).sort((a, b) => a.name.localeCompare(b.name));
+      return `<section class="inv-loc-room">
+        <h3>${esc(place.name)}</h3>
+        ${kids.length ? `<ul class="inv-loc-boxes">
+          ${kids.map((c) => `<li><button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(c.id)}">${esc(c.name)}</button></li>`).join("")}
+        </ul>` : `<p class="helper">No boxes listed here yet.</p>`}
+      </section>`;
+    }).join("")}
+    ${loose.length ? `<section class="inv-loc-room"><h3>No room yet</h3><ul class="inv-loc-boxes">
+      ${loose.map((c) => `<li><button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(c.id)}">${esc(c.name)}</button></li>`).join("")}
+    </ul></section>` : ""}
+    <button class="primary wide" type="button" data-action="modal-close">Done</button>
+  </form>`;
 }
 
 function itemsMarkup() {
   let items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
-  if (inventoryBrowse.placeId || inventoryBrowse.containerId) {
-    items = itemsInPlace(inventory, inventoryBrowse.placeId, inventoryBrowse.containerId);
+  const { placeId, containerId } = parseLocationFilter(inventoryBrowse.filter);
+  if (placeId || containerId) {
+    items = itemsInPlace(inventory, placeId, containerId);
   }
   if (!items.length) {
     return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above to say where you’ve put something.", "inv-focus-quick", "Focus update box")}</section>`;
@@ -4740,10 +4780,10 @@ function inventoryItemForm() {
 function inventoryContainerForm() {
   const c = findContainer(inventory, modal.containerId);
   if (!c) return "";
-  const places = inventory.places || [];
-  return `<form id="inv-container-form">${modalHead("Container")}
+  const places = distinctPlaces(inventory);
+  return `<form id="inv-container-form">${modalHead("Box")}
     <label>Name<input name="name" required maxlength="80" value="${esc(c.name)}" autocomplete="off" /></label>
-    <label>Place<select name="placeId">
+    <label>Room<select name="placeId">
       <option value="">Not set yet</option>
       ${places.map((place) => `<option value="${esc(place.id)}"${c.placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
     </select></label>
@@ -4770,6 +4810,7 @@ function saveInventoryContainer(event) {
       c.needsPlace = true;
     }
     syncItemLocationFields(inventory);
+    dedupeInventoryLocations(inventory);
   });
   modal = null;
   render();
@@ -5059,14 +5100,13 @@ function handleInventoryClick(action, target, event) {
     if (inventoryInlineUpdate.phase === "confirm") render();
     else renderModal({ focus: false });
   }
+  if (action === "inv-locations-manage") {
+    event.preventDefault();
+    openInventoryLocations();
+  }
   if (action === "inv-edit-container" && id) {
     event.preventDefault();
     openInventoryContainer(id);
-  }
-  if (action === "inv-fix-place-pick" && id && extra) {
-    event.preventDefault();
-    inventoryPlaceFix[id] = extra;
-    render();
   }
   if (action === "inv-fix-place-save" && id) {
     event.preventDefault();
@@ -5101,13 +5141,13 @@ document.addEventListener("change", (event) => {
   const target = event.target.closest("[data-action]");
   if (!target || !target.matches("select")) return;
   const { action } = target.dataset;
-  if (action === "inv-filter-place") {
-    inventoryBrowse.placeId = target.value || "";
-    inventoryBrowse.containerId = "";
-    render();
+  if (action === "inv-fix-place-select") {
+    const cid = target.dataset.id;
+    const input = document.querySelector(`[data-new-place-for="${cid}"]`);
+    if (input) input.hidden = target.value !== "__new__";
   }
-  if (action === "inv-filter-container") {
-    inventoryBrowse.containerId = target.value || "";
+  if (action === "inv-filter-location") {
+    inventoryBrowse.filter = target.value || "";
     render();
   }
 });
