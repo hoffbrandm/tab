@@ -2,6 +2,7 @@
  * Places and containers: two-level storage location model.
  */
 
+import { cleanupItemNames } from "./inventory-name-cleanup.js";
 import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
 import { rankItemsEnhanced, normaliseItemKey } from "./inventory-match.js";
 
@@ -302,6 +303,7 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
     const dedupe = dedupeInventoryLocations(inventory, { now });
     stats.placesMerged = dedupe.placesMerged;
     stats.containersMerged = dedupe.containersMerged;
+    stats.namesCleaned = cleanupItemNames(inventory);
     syncItemLocationFields(inventory);
     return stats;
   }
@@ -349,6 +351,7 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
   const dedupe = dedupeInventoryLocations(inventory, { now });
   stats.placesMerged = dedupe.placesMerged;
   stats.containersMerged = dedupe.containersMerged;
+  stats.namesCleaned = cleanupItemNames(inventory);
   syncItemLocationFields(inventory);
   return stats;
 }

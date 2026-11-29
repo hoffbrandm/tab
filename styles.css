@@ -1752,16 +1752,30 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
 .inv-stock.plenty { background: var(--green-soft); color: var(--green); }
 .inv-stock.low { background: var(--amber-soft); color: var(--amber); }
 .inv-stock.out { background: var(--red-soft); color: var(--red); }
-.inv-heard {
-  margin: -6px 0 0;
-  padding: 10px 12px;
-  border-radius: 12px;
+.inv-said {
+  margin: -4px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
   background: #ecebe6;
   color: #3e4843;
-  font-size: 0.9rem;
-  line-height: 1.4;
+  font-size: 0.82rem;
+  line-height: 1.35;
 }
-.inv-heard .text-button { padding: 0 0 0 4px; font-size: 0.86rem; }
+.inv-said-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.inv-said .text-button { padding: 0 0 0 4px; font-size: 0.8rem; }
+.inv-count-label { display: block; margin-top: 10px; font-size: 0.92rem; }
+.inv-count-label .inv-count { margin-top: 6px; width: 100%; max-width: 8rem; }
+.inv-manual-loc label { display: block; margin-top: 10px; }
+.inv-manual-loc select { display: block; width: 100%; margin-top: 4px; }
+.inv-manual-new { margin-top: 6px; width: 100%; }
 .inv-match { margin: 6px 0 0; }
 .inv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .inv-chips-label { color: var(--muted); font-size: 0.8rem; font-weight: 700; margin-right: 2px; }

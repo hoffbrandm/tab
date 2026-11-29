@@ -4225,7 +4225,7 @@ function inventoryInlineConfirmMarkup(s) {
     <h2 id="inv-inline-confirm-title" class="visually-hidden">Check and save</h2>
     ${p.needsSplit ? `<p class="form-error" role="alert">Sounds like more than one item — save this one, then say the other separately.</p>` : ""}
     <p class="helper inv-understanding">${esc(matchLabel)}${p.understandingFallback && p.understandingNote ? ` · ${esc(p.understandingNote)}` : ""}</p>
-    <p class="inv-heard">“${esc(s.text)}” <button type="button" class="text-button" data-action="inv-reword">Change</button></p>
+    <p class="inv-said"><span class="inv-said-label">You said</span> “${esc(s.text)}” <button type="button" class="text-button" data-action="inv-reword">Change</button></p>
     <div>
       <label>Item<input name="name" required maxlength="80" value="${esc(p.name)}" autocomplete="off" autocapitalize="words" enterkeyhint="done" list="inv-name-suggest" aria-describedby="inv-name-hint" />
       <datalist id="inv-name-suggest">${nameSuggestions.map((name) => `<option value="${esc(name)}"></option>`).join("")}${inventory.items.map((item) => `<option value="${esc(item.name)}"></option>`).join("")}</datalist></label>
@@ -4234,8 +4234,8 @@ function inventoryInlineConfirmMarkup(s) {
       ${!showsInventoryItemPick(p) && nameSuggestions.length ? `<div class="inv-chips" aria-label="Name suggestions">${nameSuggestions.map((name) => `<button type="button" class="inv-chip" data-action="inv-name-fill" data-extra="${esc(name)}">${esc(name)}</button>`).join("")}</div>` : ""}
     </div>
     <div>${inventoryWhereConfirmFields(p)}</div>
-    ${stockField(p.stock)}
-    <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || (matched?.note ?? ""))}" placeholder="e.g. About 3 left" /></label>
+    ${stockField(p.stock, p.count)}
+    <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || (matched?.note ?? ""))}" placeholder="e.g. spare pack in the loft" /></label>
     <p class="form-error" id="form-error"></p>
     <div class="inv-inline-confirm-actions">
       <button class="primary wide" type="submit">Save</button>
@@ -4410,7 +4410,11 @@ function itemsMarkup() {
     edit: "inv-edit",
     id: item.id,
     title: item.name,
-    detail: [item.location || "No place yet", whenLabel(item.updatedAt)].filter(Boolean).join(" · "),
+    detail: [
+      item.location || "No place yet",
+      item.count != null ? `${item.count} here` : "",
+      whenLabel(item.updatedAt),
+    ].filter(Boolean).join(" · "),
     amount: stockPill(item.stock),
     removeAction: "remove-inv-item",
     removeLabel: "Delete",
@@ -4656,12 +4660,68 @@ function snapshotInventoryForm() {
   if (data.has("stock")) proposal.stock = String(data.get("stock"));
   if (data.has("note")) proposal.note = String(data.get("note"));
   if (data.has("aliases")) proposal.aliasesText = String(data.get("aliases"));
+  if (data.has("count")) proposal.count = parseCountField(data);
 }
 
-function stockField(selected) {
-  return `<fieldset><legend>How many left</legend><div class="segmented segmented-3">
+function stockField(selected, count = null) {
+  const countVal = count != null && Number.isFinite(count) ? String(count) : "";
+  return `<fieldset class="inv-stock-field"><legend>How many left</legend><div class="segmented segmented-3">
     ${STOCK_LEVELS.map((level) => `<label><input type="radio" name="stock" value="${level}" ${selected === level ? "checked" : ""} /><span>${STOCK_LABELS[level]}</span></label>`).join("")}
-  </div></fieldset>`;
+  </div>
+  <label class="inv-count-label">How many <span class="optional">optional count</span>
+    <input type="number" name="count" class="inv-count" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 3" value="${esc(countVal)}" />
+  </label></fieldset>`;
+}
+
+function manualItemLocationFields(item, proposal = {}) {
+  const places = distinctPlaces(inventory);
+  const containers = [...(inventory.containers || [])].sort((a, b) => a.name.localeCompare(b.name));
+  const placeId = proposal.placeId || item?.placeId || "";
+  const containerId = proposal.containerId || item?.containerId || "";
+  return `<fieldset class="inv-manual-loc"><legend>Where</legend>
+    <label>Room<select name="placeId" data-action="inv-manual-place">
+      <option value="">—</option>
+      ${places.map((place) => `<option value="${esc(place.id)}"${placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
+      <option value="__new__"${placeId === "__new__" ? " selected" : ""}>New room…</option>
+    </select>
+    <input type="text" name="newPlace" maxlength="80" class="inv-manual-new" data-new-for="place" placeholder="Room name"${placeId === "__new__" ? "" : " hidden"} />
+    </label>
+    <label>Box <span class="optional">optional</span><select name="containerId" data-action="inv-manual-container">
+      <option value="">—</option>
+      ${containers.map((c) => {
+    const room = c.placeId ? findPlace(inventory, c.placeId)?.name : "";
+    return `<option value="${esc(c.id)}"${containerId === c.id ? " selected" : ""}>${esc(c.name)}${room ? ` · ${esc(room)}` : ""}</option>`;
+  }).join("")}
+      <option value="__new__"${containerId === "__new__" ? " selected" : ""}>New box…</option>
+    </select>
+    <input type="text" name="newContainer" maxlength="80" class="inv-manual-new" data-new-for="container" placeholder="Box name"${containerId === "__new__" ? "" : " hidden"} />
+    </label></fieldset>`;
+}
+
+function manualLocationChangeFromForm(data, item) {
+  const placePick = String(data.get("placeId") || "");
+  const containerPick = String(data.get("containerId") || "");
+  const change = {};
+  if (placePick === "__new__") {
+    const name = String(data.get("newPlace") || "").trim();
+    if (name) change.placeName = name;
+  } else if (placePick) change.placeId = placePick;
+  if (containerPick === "__new__") {
+    const name = String(data.get("newContainer") || "").trim();
+    if (name) change.containerName = name;
+  } else if (containerPick) change.containerId = containerPick;
+  if (!change.placeId && !change.placeName && !change.containerId && !change.containerName) {
+    const loc = String(data.get("location") || item?.location || "").trim();
+    if (loc) change.location = loc;
+  }
+  return change;
+}
+
+function parseCountField(data) {
+  const raw = data.get("count");
+  if (raw === "" || raw == null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.round(n))) : null;
 }
 
 function locationField(value, { suggestions = [], placeholder = "e.g. Cupboard upstairs › X box", chipsWhenFilled = true } = {}) {
@@ -4737,7 +4797,7 @@ function inventoryUpdateForm() {
   if (modal.phase === "think") {
     return `<form id="inv-update-form">${modalHead("Update")}
       <p class="helper">Working out what you said…</p>
-      <p class="inv-heard">“${esc(modal.text)}”</p>
+      <p class="inv-said"><span class="inv-said-label">You said</span> “${esc(modal.text)}”</p>
     </form>`;
   }
   if (modal.phase !== "confirm") {
@@ -4761,7 +4821,7 @@ function inventoryUpdateForm() {
   return `<form id="inv-update-form">${modalHead("Check and save")}
     ${p.needsSplit ? `<p class="form-error" role="alert">Sounds like more than one item — save this one, then say the other separately.</p>` : ""}
   <p class="helper inv-understanding">${esc(matchLabel)}${p.understandingFallback && p.understandingNote ? ` · ${esc(p.understandingNote)}` : ""}</p>
-    <p class="inv-heard">“${esc(modal.text)}” <button type="button" class="text-button" data-action="inv-reword">Change</button></p>
+    <p class="inv-said"><span class="inv-said-label">You said</span> “${esc(modal.text)}” <button type="button" class="text-button" data-action="inv-reword">Change</button></p>
     <div>
       <label>Item<input name="name" required maxlength="80" value="${esc(p.name)}" autocomplete="off" autocapitalize="words" enterkeyhint="done" list="inv-name-suggest" aria-describedby="inv-name-hint" />
       <datalist id="inv-name-suggest">${nameSuggestions.map((name) => `<option value="${esc(name)}"></option>`).join("")}${inventory.items.map((item) => `<option value="${esc(item.name)}"></option>`).join("")}</datalist></label>
@@ -4770,8 +4830,8 @@ function inventoryUpdateForm() {
       ${!showsInventoryItemPick(p) && nameSuggestions.length ? `<div class="inv-chips" aria-label="Name suggestions">${nameSuggestions.map((name) => `<button type="button" class="inv-chip" data-action="inv-name-fill" data-extra="${esc(name)}">${esc(name)}</button>`).join("")}</div>` : ""}
     </div>
     <div>${inventoryWhereConfirmFields(p)}</div>
-    ${stockField(p.stock)}
-    <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || (matched?.note ?? ""))}" placeholder="e.g. About 3 left" /></label>
+    ${stockField(p.stock, p.count)}
+    <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || (matched?.note ?? ""))}" placeholder="e.g. spare pack in the loft" /></label>
     <p class="form-error" id="form-error"></p>
     <button class="primary wide" type="submit">Save</button>
     <button class="secondary wide" type="button" data-action="inv-again">Type it again</button>
@@ -4788,8 +4848,8 @@ function inventoryItemForm() {
   return `<form id="inv-item-form">${modalHead(item ? "Edit item" : "Add an item")}
     <label>Item<input name="name" required maxlength="80" value="${esc(p.name)}" autocomplete="off" /></label>
     <label>Also called <span class="optional">optional, commas between</span><input name="aliases" maxlength="200" value="${esc(p.aliasesText ?? (item?.aliases || []).join(", "))}" placeholder="e.g. hooks, hanging hooks" autocomplete="off" /></label>
-    <div>${locationField(p.location)}</div>
-    ${stockField(p.stock)}
+    ${manualItemLocationFields(item, p)}
+    ${stockField(p.stock, p.count ?? item?.count)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
     <p class="form-error" id="form-error"></p>
@@ -4849,8 +4909,17 @@ function openInventoryItem(id, name = "") {
   modal = {
     kind: "inv-item",
     proposal: item
-      ? { itemId: item.id, name: item.name, location: item.location, stock: item.stock, note: item.note }
-      : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", location: "", stock: "plenty", note: "" },
+      ? {
+        itemId: item.id,
+        name: item.name,
+        location: item.location,
+        stock: item.stock,
+        count: item.count,
+        note: item.note,
+        placeId: item.placeId,
+        containerId: item.containerId,
+      }
+      : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", stock: "plenty", count: null, note: "" },
   };
   renderModal();
 }
@@ -4913,6 +4982,7 @@ function saveInventoryQuickConfirm(event) {
         containerId: row.containerId || null,
         placeId: row.placeId || null,
         stock: row.stock,
+        count: row.count,
         note: row.note,
         learnAlias: alias,
         forceNew: Boolean(row.forceNew && !ex),
@@ -4964,6 +5034,7 @@ function saveInventoryUpdate(event) {
         containerId: row.containerId || null,
         placeId: row.placeId || null,
         stock: row.stock,
+        count: row.count,
         note: row.note,
         learnAlias: alias,
         forceNew: Boolean(row.forceNew && !ex),
@@ -4985,13 +5056,16 @@ function saveInventoryItem(event) {
   snapshotInventoryForm();
   const p = modal.proposal;
   if (!p.name.trim()) return showFormError("Give the item a name.");
+  const data = new FormData(event.target);
+  const loc = manualLocationChangeFromForm(data, p.itemId ? inventoryItem(p.itemId) : null);
   saveInventoryChange({
     itemId: p.itemId,
     name: p.name,
-    location: p.location,
     stock: p.stock,
+    count: parseCountField(data) ?? p.count,
     note: p.note,
     aliases: String(p.aliasesText || "").split(",").map((alias) => alias.trim()).filter(Boolean),
+    ...loc,
   }, p.itemId ? "Saved" : "Added");
 }
 
@@ -5178,6 +5252,14 @@ document.addEventListener("change", (event) => {
   if (action === "inv-filter-location") {
     inventoryBrowse.filter = target.value || "";
     render();
+  }
+  if (action === "inv-manual-place" || action === "inv-manual-container") {
+    const form = target.closest("form");
+    if (!form) return;
+    const which = action === "inv-manual-place" ? "place" : "container";
+    const pick = String(target.value || "");
+    const newInput = form.querySelector(`[data-new-for="${which}"]`);
+    if (newInput) newInput.hidden = pick !== "__new__";
   }
 });
 

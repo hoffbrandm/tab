@@ -21,6 +21,7 @@ import {
   rankItemsEnhanced,
 } from "./inventory-match.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
+import { cleanupItemNames, extractQuantityCount, stripQuantityPhrasesFromName } from "./inventory-name-cleanup.js";
 import {
   applyChangeLocation,
   resolveLocationText,
@@ -126,6 +127,7 @@ export function parseInventory(raw) {
           stock: STOCK_LEVELS.includes(entry.stock) ? entry.stock : "plenty",
         }))
         .slice(0, HISTORY_LIMIT),
+      count: Number.isFinite(item.count) ? Math.max(0, Math.min(9999, Math.round(item.count))) : null,
     });
   }
   const tombstones = new Map();
@@ -210,6 +212,9 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
       applyChangeLocation(inventory, change, existing, at);
     }
     existing.stock = stock;
+    if (change.count != null && Number.isFinite(change.count)) {
+      existing.count = Math.max(0, Math.min(9999, Math.round(change.count)));
+    }
     if (change.note != null) existing.note = cleanString(change.note, 200);
     let aliases = Array.isArray(change.aliases) ? change.aliases : existing.aliases;
     if (Array.isArray(change.aliases)) aliases = change.aliases;
@@ -229,6 +234,9 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     containerId: null,
     placeId: null,
     stock,
+    count: change.count != null && Number.isFinite(change.count)
+      ? Math.max(0, Math.min(9999, Math.round(change.count)))
+      : null,
     note: cleanString(change.note, 200),
     aliases: [
       ...(Array.isArray(change.aliases) ? change.aliases.map((alias) => cleanString(alias, 60)).filter(Boolean) : []),
@@ -408,7 +416,7 @@ function cleanItemPhrase(text) {
   item = item.replace(/\s+(?:back|away|over|down|up|again|now|as well|too|here|there|safely)$/g, "").trim();
   item = item.replace(/\s+(?:back|away)$/, "").trim();
   item = item.replace(/'s$/i, "").trim();
-  return item;
+  return stripQuantityPhrasesFromName(item);
 }
 
 function detectNeedsSplit(text) {
@@ -546,7 +554,7 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   let t = autocorrectDictation(normalise(said).replace(FILLERS, " ").replace(/\s+/g, " ").trim(), { items });
   const commaNatural = parseCommaNaturalLanguage(t);
   let stock = commaNatural?.stock || detectStock(t);
-  let count = stock?.count ?? null;
+  let count = stock?.count ?? extractQuantityCount(said) ?? extractQuantityCount(t) ?? null;
 
   // Clauses that only state the stock ("we've got loads") come out; one that
   // also names the thing ("we've run out of bin bags") keeps the name.
@@ -640,7 +648,7 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   let location = locationIsHere ? "" : formatLocation(locationRaw);
 
   // Which item: a pronoun means the last one touched; otherwise match by name.
-  const pronoun = !itemText || PRONOUN.test(itemText);
+  const pronoun = !itemText || PRONOUN.test(normalise(itemText));
   let candidates = [];
   let item = null;
   let ambiguous = false;
@@ -666,9 +674,10 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   if (!location && item && (keepLocation || !locationIsHere)) location = item.location;
 
   const level = stock?.level || (item ? item.stock : "plenty");
-  const name = item ? item.name : formatDisplayName(pronoun ? "" : itemText);
+  const rawName = item ? item.name : formatDisplayName(pronoun ? "" : itemText);
+  const name = stripQuantityPhrasesFromName(rawName) || rawName;
   let note = "";
-  if (count != null) note = `About ${count} left`;
+  if (count != null) note = note || `About ${count} left`;
   else if (stock?.vague === "half" || /\bhalf (?:a |the )?(?:box|pack)/.test(t)) note = "About half left";
   const proposal = {
     said,

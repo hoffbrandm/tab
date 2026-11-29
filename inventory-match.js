@@ -4,6 +4,7 @@
  */
 
 import { formatDisplayName, levenshtein, normalise, phraseScore, singular, tokens } from "./inventory-text.js";
+import { matchLabelForItem } from "./inventory-name-cleanup.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
 
 const ARTICLE = /^(?:a|an|the|some)\s+/;
@@ -107,7 +108,9 @@ export function autocorrectDictation(text, inventory) {
 }
 
 export function itemLabels(item) {
-  return [item.name, ...(item.aliases || [])];
+  const clean = matchLabelForItem(item);
+  const names = clean && clean !== item.name ? [clean, item.name] : [item.name];
+  return [...names, ...(item.aliases || [])];
 }
 
 export function itemSimilarityScore(said, item) {
