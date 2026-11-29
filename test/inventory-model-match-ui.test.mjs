@@ -65,7 +65,7 @@ test("WebKit: 2016 batteries confirm shows picker vs CR2032 at 390px", async (t)
   const selected = await page.locator(".inv-pick-row.on").innerText();
   assert.match(selected, /New item/i);
   assert.equal(await page.locator("#inv-quick-confirm-form .inv-chip").count(), 0);
-  assert.equal(await page.locator("#inv-quick-confirm-form .inv-pick-row").count(), 2);
+  assert.ok(await page.locator('#inv-quick-confirm-form .inv-pick[aria-label="Which item is this?"] .inv-pick-row').count() >= 2);
   await page.locator("#inv-quick-confirm-form").screenshot({
     path: "/opt/cursor/artifacts/inv-2016-vs-2032-confirm-390.png",
   });

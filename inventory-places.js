@@ -96,12 +96,136 @@ export function syncItemLocationFields(inventory) {
   return inventory;
 }
 
+/** Normalised key for places/containers (case, articles, spacing). */
+export function locationEntityKey(name) {
+  let t = normalise(String(name || "")).replace(/\s+/g, " ").trim();
+  t = t.replace(/^(?:the|a|an)\s+/, "");
+  t = t.replace(/\bwalk\s+in\b/g, "walk-in");
+  return tokens(t).join(" ");
+}
+
 function placeKey(name) {
-  return normaliseItemKey(name);
+  return locationEntityKey(name) || normaliseItemKey(name);
 }
 
 function containerKey(name) {
-  return normaliseItemKey(name);
+  return locationEntityKey(name) || normaliseItemKey(name);
+}
+
+function findPlaceByName(inventory, name) {
+  const key = placeKey(name);
+  return (inventory.places || []).find((row) => placeKey(row.name) === key) || null;
+}
+
+function findContainerByName(inventory, name, placeId = undefined) {
+  const key = containerKey(name);
+  return (inventory.containers || []).find((row) => {
+    if (containerKey(row.name) !== key) return false;
+    if (placeId) return row.placeId === placeId;
+    if (placeId === null) return !row.placeId;
+    return true;
+  }) || null;
+}
+
+/**
+ * Merge duplicate places/containers by normalised name; rewire item and container refs.
+ * @returns {{ changed: boolean, placesMerged: number, containersMerged: number }}
+ */
+export function dedupeInventoryLocations(inventory, { now = new Date() } = {}) {
+  const at = now.toISOString();
+  const placeRemap = new Map();
+  const containerRemap = new Map();
+  let placesMerged = 0;
+  let containersMerged = 0;
+
+  const placesSorted = [...(inventory.places || [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const keptPlaces = [];
+  const placeByKey = new Map();
+  for (const place of placesSorted) {
+    const key = placeKey(place.name);
+    const kept = placeByKey.get(key);
+    if (!kept) {
+      placeByKey.set(key, place);
+      keptPlaces.push(place);
+    } else {
+      placeRemap.set(place.id, kept.id);
+      placesMerged += 1;
+      if (formatDisplayName(place.name).length > kept.name.length) kept.name = formatDisplayName(place.name);
+      if (place.updatedAt > kept.updatedAt) kept.updatedAt = place.updatedAt;
+    }
+  }
+  inventory.places = keptPlaces;
+
+  for (const c of inventory.containers || []) {
+    if (c.placeId && placeRemap.has(c.placeId)) c.placeId = placeRemap.get(c.placeId);
+  }
+
+  const remapPlaceId = (id) => (id && placeRemap.has(id) ? placeRemap.get(id) : id);
+
+  const containersSorted = [...(inventory.containers || [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const keptContainers = [];
+  const containerByKey = new Map();
+  for (const container of containersSorted) {
+    const pid = remapPlaceId(container.placeId) || (container.placeId ? container.placeId : null);
+    const mergeKey = pid ? `${containerKey(container.name)}|${pid}` : containerKey(container.name);
+    const kept = containerByKey.get(mergeKey);
+    if (!kept) {
+      container.placeId = pid;
+      containerByKey.set(mergeKey, container);
+      keptContainers.push(container);
+    } else {
+      containerRemap.set(container.id, kept.id);
+      containersMerged += 1;
+      if (!kept.placeId && pid) {
+        kept.placeId = pid;
+        kept.needsPlace = false;
+      }
+      if (container.legacyLocation && !kept.legacyLocation) kept.legacyLocation = container.legacyLocation;
+      if (container.updatedAt > kept.updatedAt) kept.updatedAt = container.updatedAt;
+    }
+  }
+  inventory.containers = keptContainers;
+
+  for (const item of inventory.items || []) {
+    if (item.placeId && placeRemap.has(item.placeId)) item.placeId = placeRemap.get(item.placeId);
+    if (item.containerId && containerRemap.has(item.containerId)) item.containerId = containerRemap.get(item.containerId);
+  }
+
+  const changed = placesMerged > 0 || containersMerged > 0;
+  if (changed) syncItemLocationFields(inventory);
+  return { changed, placesMerged, containersMerged, at };
+}
+
+/** Deduped places sorted by name for UI. */
+export function distinctPlaces(inventory) {
+  const seen = new Set();
+  const rows = [];
+  for (const place of inventory.places || []) {
+    const key = placeKey(place.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(place);
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function locationFilterOptions(inventory) {
+  const places = distinctPlaces(inventory);
+  const containers = inventory.containers || [];
+  const rooms = places.map((place) => ({ type: "place", id: place.id, label: place.name }));
+  const boxes = [];
+  for (const place of places) {
+    const inRoom = containers
+      .filter((c) => c.placeId === place.id)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const c of inRoom) {
+      boxes.push({ type: "container", id: c.id, placeId: place.id, label: `${c.name} · ${place.name}` });
+    }
+  }
+  for (const c of containers.filter((row) => row.needsPlace && !row.placeId)) {
+    boxes.push({ type: "container", id: c.id, label: `${c.name} (no room yet)` });
+  }
+  return { rooms, boxes };
 }
 
 export function ensurePlace(inventory, name, at) {
@@ -109,7 +233,7 @@ export function ensurePlace(inventory, name, at) {
   if (!name) return null;
   const display = formatDisplayName(name);
   const key = placeKey(display);
-  let place = (inventory.places || []).find((row) => placeKey(row.name) === key);
+  let place = findPlaceByName(inventory, display);
   if (!place) {
     place = { id: newId("plc"), name: display, createdAt: at, updatedAt: at };
     inventory.places.push(place);
@@ -124,7 +248,14 @@ export function ensureContainer(inventory, { name, placeId = null, needsPlace = 
   if (!name) return null;
   const display = formatDisplayName(name);
   const key = containerKey(display);
-  let container = (inventory.containers || []).find((row) => containerKey(row.name) === key);
+  let container = null;
+  if (placeId) container = findContainerByName(inventory, display, placeId);
+  else {
+    container = (inventory.containers || []).find((row) => containerKey(row.name) === key && (!row.placeId || row.needsPlace));
+    if (!container) {
+      container = (inventory.containers || []).find((row) => containerKey(row.name) === key);
+    }
+  }
   if (!container) {
     container = {
       id: newId("ctr"),
@@ -152,7 +283,10 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
   const at = now.toISOString();
   const needsWork = (inventory.version || 1) < 2
     || !(inventory.places && inventory.containers)
-    || (inventory.items || []).some((item) => item.location && !item.containerId && !item.placeId);
+    || (inventory.items || []).some((item) => {
+      if (item.containerId || item.placeId) return false;
+      return Boolean(item.legacyLocation || item.location);
+    });
   const stats = {
     itemsTotal: 0,
     placeOnly: 0,
@@ -165,6 +299,9 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
   if (!inventory.containers) inventory.containers = [];
   if (!needsWork) {
     inventory.version = 2;
+    const dedupe = dedupeInventoryLocations(inventory, { now });
+    stats.placesMerged = dedupe.placesMerged;
+    stats.containersMerged = dedupe.containersMerged;
     syncItemLocationFields(inventory);
     return stats;
   }
@@ -209,6 +346,9 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
   stats.placesCreated = inventory.places.length - placesBefore;
   stats.containersCreated = inventory.containers.length - containersBefore;
   inventory.version = 2;
+  const dedupe = dedupeInventoryLocations(inventory, { now });
+  stats.placesMerged = dedupe.placesMerged;
+  stats.containersMerged = dedupe.containersMerged;
   syncItemLocationFields(inventory);
   return stats;
 }
@@ -313,24 +453,30 @@ export function resolveLocationOnProposal(inventory, proposal) {
 
   let pickContainer = "new";
   let containerId = null;
+  let pickPlace = "";
+  let placeId = null;
   if (ranked[0]?.score >= 0.78 && !proposal.forceNewContainer) {
     pickContainer = ranked[0].item.id;
     containerId = ranked[0].item.id;
+    const matched = findContainer(inventory, containerId);
+    if (matched?.placeId) {
+      placeId = matched.placeId;
+      proposal.placeText = findPlace(inventory, placeId)?.name || proposal.placeText;
+      proposal.needsPlace = false;
+      pickPlace = placeId;
+    }
   } else if (parts.containerName) pickContainer = "new";
 
-  let pickPlace = "new";
-  let placeId = null;
   if (parts.placeName && placeRanked[0]?.score >= 0.88) {
     pickPlace = placeRanked[0].item.id;
     placeId = placeRanked[0].item.id;
-  } else if (!parts.placeName && containerId) {
-    const c = findContainer(inventory, containerId);
-    placeId = c?.placeId || null;
-    pickPlace = placeId || (proposal.needsPlace ? "new" : "");
+    proposal.needsPlace = false;
+  } else if (!placeId && proposal.needsPlace) {
+    pickPlace = "new";
   }
 
   proposal.pickContainerId = pickContainer;
-  proposal.pickPlaceId = proposal.needsPlace && !placeId ? (pickPlace || "new") : (placeId ? pickPlace : "");
+  proposal.pickPlaceId = placeId ? pickPlace : (proposal.needsPlace ? (pickPlace || "new") : "");
   proposal.containerId = containerId;
   proposal.placeId = placeId;
 
