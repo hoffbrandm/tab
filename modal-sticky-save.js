@@ -7,6 +7,7 @@ function isActionBlock(el) {
   if (!el || el.nodeType !== 1) return false;
   if (el.classList.contains("confirm-actions") || el.classList.contains("inv-inline-confirm-actions")) return true;
   if (el.matches("button.primary.wide")) return true;
+  if (el.closest("#home-card-form") && el.matches("button[type=\"submit\"]")) return true;
   return false;
 }
 
@@ -93,4 +94,6 @@ export function enhanceAllSheetSaves() {
   if (modal) enhanceSheetSave(modal);
   const inline = document.getElementById("inv-quick-confirm-form");
   if (inline) enhanceSheetSave(inline);
+  const homeCard = document.getElementById("home-card-form");
+  if (homeCard) enhanceSheetSave(homeCard);
 }
