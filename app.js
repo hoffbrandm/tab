@@ -171,7 +171,8 @@ import {
 } from "./inventory-ai-settings.js";
 import { testInventoryAiKey, understandSearchSmart, understandUpdateSmart } from "./inventory-ai.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
-import { emptyQuickUpdateState, INV_QUICK_PLACEHOLDER, INV_SEARCH_PLACEHOLDER } from "./inventory-quick-update.js";
+import { classifyInventoryIntent, buildRulesAddProposal } from "./inventory-intent.js";
+import { emptyQuickUpdateState, INV_UNIFIED_PLACEHOLDER } from "./inventory-quick-update.js";
 
 const LOCAL_KEY = "tab.personal.v1";
 const INV_BROWSER_MIC_KEY = "tab.inventory.browserMic";
@@ -3093,7 +3094,7 @@ document.addEventListener("submit", (event) => {
     "payslip-form": savePayslip,
     "donation-form": saveDonation,
     "inv-update-form": saveInventoryUpdate,
-    "inv-quick-update-form": saveInventoryQuickSaid,
+    "inv-unified-form": (e) => e.preventDefault(),
     "inv-quick-confirm-form": saveInventoryQuickConfirm,
     "inv-item-form": saveInventoryItem,
     "inv-container-form": saveInventoryContainer,
@@ -3101,24 +3102,18 @@ document.addEventListener("submit", (event) => {
     "inv-place-form": saveInventoryPlace,
     "inv-place-delete-form": saveInventoryPlaceDelete,
     "inv-ai-settings-form": saveInventoryAiSettings,
-    "inv-search-form": (submitted) => {
-      submitted.preventDefault();
-      const input = submitted.target.querySelector("#inv-search");
-      runInventorySearch(input?.value || "");
-      input?.blur();
-    },
   };
   const handler = handlers[event.target.id];
   if (handler) handler(event);
 });
 
 document.addEventListener("input", (event) => {
-  if (event.target.id === "inv-search") {
-    clearTimeout(searchTimer);
+  if (event.target.id === "inv-quick-said" && screen.name === "inventory") {
     const value = event.target.value;
-    searchTimer = setTimeout(() => runInventorySearch(value), 140);
+    inventoryInlineUpdate.draftText = value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runInventoryUnifiedInput(value), 140);
   }
-  if (event.target.id === "inv-quick-said" && screen.name === "inventory") inventoryInlineUpdate.draftText = event.target.value;
   if (event.target.id === "inv-said" && modal?.kind === "inv-update") modal.text = event.target.value;
   if (event.target.name === "name" && modal?.kind === "inv-update" && modal.phase === "confirm") {
     const datalist = document.getElementById("inv-name-suggest");
@@ -4153,43 +4148,68 @@ function focusInvQuickInput() {
   requestAnimationFrame(() => document.querySelector("#inv-quick-said")?.focus());
 }
 
-function inventorySearchSection() {
-  return `<section class="inv-panel inv-search-panel" aria-labelledby="inv-search-label">
-    <h2 class="inv-panel-title" id="inv-search-label">Search</h2>
-    <p class="helper inv-panel-hint">Do we have it, where it is, how many — results update as you type.</p>
-    <form class="inv-search" id="inv-search-form" role="search">
-      <div class="inv-search-row">
-        <input id="inv-search" type="search" name="q" placeholder="${esc(INV_SEARCH_PLACEHOLDER)}" value="${esc(inventorySearch.text)}" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-labelledby="inv-search-label" />
-        ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${searchListening ? " listening" : ""}" data-action="inv-search-mic" aria-label="${searchListening ? "Stop listening" : "Search by voice (experimental)"}">${MIC_ICON}</button>` : ""}
-      </div>
-    </form>
-    <div id="inv-results" aria-live="polite">${inventoryResultsMarkup()}</div>
+function previewRoomLabel(p) {
+  if (p.placeId) {
+    const place = findPlace(inventory, p.placeId);
+    return place?.name || p.placeText || "—";
+  }
+  if (p.needsPlace || p.pickPlaceId === "new") return p.placeText ? `New room: ${p.placeText}` : "New room";
+  return p.placeText || "—";
+}
+
+function previewBoxLabel(p) {
+  if (p.containerId) {
+    const c = findContainer(inventory, p.containerId);
+    return c?.name || p.containerText || "—";
+  }
+  if (p.pickContainerId === "new" && p.containerText) return `New box: ${p.containerText}`;
+  if (p.containerText && p.showContainerPicker) return `New box: ${p.containerText}`;
+  return p.containerText || "—";
+}
+
+function inventoryAddPreviewMarkup(s) {
+  const p = s.proposal;
+  if (!p) return "";
+  const title = s.intentMode === "ambiguous" ? "Add this as new item" : "Add";
+  const countLine = p.count != null ? String(p.count) : "—";
+  return `<section class="inv-add-preview" aria-labelledby="inv-add-preview-title">
+    <h3 class="inv-add-preview-title" id="inv-add-preview-title">${esc(title)}</h3>
+    <dl class="inv-add-preview-fields">
+      <div><dt>Item</dt><dd>${esc(p.name || p.itemText || "—")}</dd></div>
+      <div><dt>Count</dt><dd>${esc(countLine)}</dd></div>
+      <div><dt>Room</dt><dd>${esc(previewRoomLabel(p))}</dd></div>
+      <div><dt>Box</dt><dd>${esc(previewBoxLabel(p))}</dd></div>
+    </dl>
+    <div class="inv-add-preview-actions">
+      <button type="button" class="primary wide" data-action="inv-preview-save" ${s.phase === "think" ? "disabled" : ""}>Save</button>
+      <button type="button" class="secondary wide" data-action="inv-preview-edit" ${s.phase === "think" ? "disabled" : ""}>Edit</button>
+    </div>
   </section>`;
 }
 
-function inventoryQuickUpdateSection() {
+function inventoryUnifiedSection() {
   const s = inventoryInlineUpdate;
-  const top = `<section class="inv-panel inv-add-panel" aria-labelledby="inv-add-label">
-    <h2 class="inv-panel-title" id="inv-add-label">Add</h2>
-    <p class="helper inv-panel-hint">Type or dictate what you are adding — Tab works out item, room, and stock.</p>
-    <form class="inv-quick-update" id="inv-quick-update-form">
+  const boxText = s.draftText || inventorySearch.text || "";
+  const top = `<section class="inv-panel inv-unified-panel" aria-labelledby="inv-unified-label">
+    <h2 class="visually-hidden" id="inv-unified-label">Inventory</h2>
+    <p class="helper inv-panel-hint">Search or dictate — Tab works out find vs add.</p>
+    <form class="inv-quick-update" id="inv-unified-form">
       <div class="inv-quick-update-row">
         <input id="inv-quick-said" name="said" type="text" maxlength="600" autocomplete="off" autocapitalize="sentences"
-          enterkeyhint="go" placeholder="${esc(INV_QUICK_PLACEHOLDER)}" value="${esc(s.draftText)}"
-          aria-labelledby="inv-add-label" ${s.phase === "think" ? "disabled" : ""} />
-        ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${addListening ? " listening" : ""}" data-action="inv-add-mic" aria-label="${addListening ? "Stop listening" : "Add by voice (experimental)"}">${MIC_ICON}</button>` : ""}
-        <button type="submit" class="primary inv-add-submit" ${s.phase === "think" ? "disabled" : ""}>
-          ${s.phase === "think" ? "…" : "Add"}
-        </button>
+          enterkeyhint="search" placeholder="${esc(INV_UNIFIED_PLACEHOLDER)}" value="${esc(boxText)}"
+          aria-labelledby="inv-unified-label" ${s.phase === "think" ? "disabled" : ""} />
+        ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${boxListening ? " listening" : ""}" data-action="inv-unified-mic" aria-label="${boxListening ? "Stop listening" : "Speak (experimental)"}">${MIC_ICON}</button>` : ""}
       </div>
       ${s.error && s.phase !== "confirm" ? `<p class="form-error">${esc(s.error)}</p>` : ""}
       ${s.phase === "think" ? `<p class="helper inv-progress" role="status">Working out what you said…</p>` : ""}
     </form>
+    <div id="inv-results" aria-live="polite">${inventoryResultsMarkup()}</div>
+    ${s.phase === "preview" && s.proposal ? inventoryAddPreviewMarkup(s) : ""}
+    ${s.phase === "confirm" && s.proposal ? inventoryInlineConfirmMarkup(s) : ""}
     <p class="helper inv-manual-add"><button class="text-button" type="button" data-action="inv-add">Add manually with the full form</button></p>
     <p class="helper inv-manual-add"><button class="text-button inv-settings-inline" type="button" data-action="inv-ai-settings">Smart understanding</button></p>
   </section>`;
-  if (s.phase !== "confirm" || !s.proposal) return top;
-  return `${top}${inventoryInlineConfirmMarkup(s)}`;
+  return top;
 }
 
 function showsInventoryItemPick(p) {
@@ -4327,7 +4347,7 @@ function inventoryScreen() {
   const toBuy = inventoryReady() ? shoppingList(inventory) : [];
   const count = inventory.items.length;
   const nearDup = inventoryReady() ? nearDuplicatePairs(inventory.items).filter((pair) => !inventoryNearDupDismissed.has(pair.a.id + ":" + pair.b.id)) : [];
-  const help = "Search is for finding things; Add is for new stock or locations. Low and Run out go on To buy. Everything stays in your private gist as inventory.json only.";
+  const help = "One box: ask or say what you added — Tab picks search vs add. Nothing saves until you tap Save. Low and Run out go on To buy.";
   let body;
   if (inventoryState.name === "loading" || inventoryState.name === "idle") {
     body = `<p class="helper">Opening the inventory…</p>`;
@@ -4335,8 +4355,7 @@ function inventoryScreen() {
     body = `<div class="empty-lines"><p class="form-error">${esc(inventoryState.message)}</p><button class="text-button" type="button" data-action="inv-reload">Try again</button></div>`;
   } else {
     body = `
-      ${inventorySearchSection()}
-      ${inventoryQuickUpdateSection()}
+      ${inventoryUnifiedSection()}
       ${nearDup.length ? `<section class="block inv-near-dup" aria-label="Possible duplicates">
         <p class="helper">These look like the same thing:</p>
         ${nearDup.map((pair) => `<div class="inv-near-dup-row">
@@ -4613,7 +4632,7 @@ function itemsMarkup() {
     items = itemsInPlace(inventory, placeId, containerId);
   }
   if (!items.length) {
-    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use Add above.", "", "")}</section>`;
+    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above.", "", "")}</section>`;
   }
   return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block inv-item-list">${items.map((item) => inventoryItemRow(item)).join("")}</section>`;
 }
@@ -4676,6 +4695,59 @@ function refreshInventoryResults() {
 
 let searchTimer = null;
 let searchTicket = 0;
+let previewTicket = 0;
+
+function refreshAddPreview(text) {
+  const said = String(text || "").trim();
+  const ticket = ++previewTicket;
+  if (!said) {
+    if (inventoryInlineUpdate.phase === "preview") {
+      inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null, intentMode: "none" };
+      render();
+    }
+    return;
+  }
+  const mode = classifyInventoryIntent(said, inventory);
+  if (mode !== "add" && mode !== "ambiguous") {
+    if (inventoryInlineUpdate.phase === "preview") {
+      inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null, intentMode: mode };
+      render();
+    } else {
+      inventoryInlineUpdate.intentMode = mode;
+    }
+    return;
+  }
+  const proposal = buildRulesAddProposal(said, inventory, { lastItemId: lastInventoryItemId });
+  if (ticket !== previewTicket) return;
+  inventoryInlineUpdate = {
+    ...inventoryInlineUpdate,
+    phase: "preview",
+    text: said,
+    draftText: said,
+    intentMode: mode,
+    proposal,
+    error: "",
+  };
+  render();
+}
+
+async function runInventoryUnifiedInput(text) {
+  const said = String(text || "");
+  inventoryInlineUpdate.draftText = said;
+  inventorySearch.text = said;
+  const mode = classifyInventoryIntent(said, inventory);
+  inventoryInlineUpdate.intentMode = mode;
+  const searchText = mode === "add"
+    ? (buildRulesAddProposal(said, inventory, { lastItemId: lastInventoryItemId }).itemText || said)
+    : said;
+  await runInventorySearch(searchText);
+  if (mode === "add" || mode === "ambiguous") refreshAddPreview(said);
+  else if (inventoryInlineUpdate.phase === "preview") {
+    inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null };
+    render();
+  }
+}
+
 async function runInventorySearch(text) {
   inventorySearch.text = text;
   const ticket = ++searchTicket;
@@ -4718,14 +4790,12 @@ onSemanticState(() => {
 /* ---------------------------------------------------------- speech */
 
 let activeListen = null;
-let searchListening = false;
-let addListening = false;
+let boxListening = false;
 
 function stopListening() {
   activeListen?.cancel();
   activeListen = null;
-  searchListening = false;
-  addListening = false;
+  boxListening = false;
 }
 
 function startUpdateListening() {
@@ -4767,37 +4837,11 @@ function startUpdateListening() {
   });
 }
 
-function startSearchListening() {
+function startUnifiedListening() {
   stopListening();
-  searchListening = true;
-  const input = document.querySelector("#inv-search");
-  const mic = document.querySelector(".inv-search-panel .inv-mic");
-  mic?.classList.add("listening");
-  activeListen = listen({
-    win: window,
-    onText: (text) => { if (input) input.value = text; },
-    onDone: (text) => {
-      activeListen = null;
-      searchListening = false;
-      mic?.classList.remove("listening");
-      if (input) input.value = text;
-      runInventorySearch(text);
-    },
-    onError: (code) => {
-      activeListen = null;
-      searchListening = false;
-      mic?.classList.remove("listening");
-      const message = speechErrorMessage(code);
-      if (message) showToast(message);
-    },
-  });
-}
-
-function startAddListening() {
-  stopListening();
-  addListening = true;
+  boxListening = true;
   const input = document.querySelector("#inv-quick-said");
-  const mic = document.querySelector(".inv-add-panel .inv-mic");
+  const mic = document.querySelector(".inv-unified-panel .inv-mic");
   mic?.classList.add("listening");
   activeListen = listen({
     win: window,
@@ -4807,15 +4851,15 @@ function startAddListening() {
     },
     onDone: (text) => {
       activeListen = null;
-      addListening = false;
+      boxListening = false;
       mic?.classList.remove("listening");
       if (input) input.value = text;
       inventoryInlineUpdate.draftText = text;
-      proposeInventoryUpdate(text);
+      runInventoryUnifiedInput(text);
     },
     onError: (code) => {
       activeListen = null;
-      addListening = false;
+      boxListening = false;
       mic?.classList.remove("listening");
       const message = speechErrorMessage(code);
       if (message) showToast(message);
@@ -4825,6 +4869,70 @@ function startAddListening() {
 }
 
 /* ---------------------------------------------------------- inline update */
+
+async function commitInventoryProposalFromSmart(said) {
+  const text = String(said || "").trim();
+  if (!text) return false;
+  const ticket = ++inlineProposeTicket;
+  inventoryInlineUpdate = {
+    ...inventoryInlineUpdate,
+    phase: "think",
+    text,
+    draftText: text,
+    error: "",
+  };
+  render();
+  const settings = readAiSettings(localStorage);
+  const smart = await understandUpdateSmart(text, inventory, {
+    settings,
+    lastItemId: lastInventoryItemId,
+    fetchImpl: fetch,
+    storage: localStorage,
+  });
+  if (ticket !== inlineProposeTicket) return false;
+  const proposal = smart.proposal;
+  proposal.heardItemName = proposal.itemText || proposal.name;
+  proposal.understandingSource = smart.source;
+  proposal.understandingFallback = smart.fallback;
+  proposal.understandingNote = smart.fallbackNote || "";
+  proposal.aiProposals = smart.proposals || [proposal];
+  finalizeInventoryProposal(proposal, inventory);
+  resolveLocationOnProposal(inventory, proposal);
+  applyProposalLocationPick(inventory, proposal);
+  const learnAlias = proposal.heardItemName && normaliseItemKey(proposal.heardItemName) !== normaliseItemKey(proposal.name) ? proposal.heardItemName : "";
+  const rows = proposal.aiProposals?.length > 1 ? proposal.aiProposals : [proposal];
+  const ok = changeInventory(() => {
+    for (const row of rows) {
+      const alias = row === proposal ? learnAlias : "";
+      const payload = inventorySavePayloadFromProposal(row);
+      const ex = payload.itemId ? inventoryItem(payload.itemId) : null;
+      applyUpdate(inventory, {
+        itemId: payload.itemId,
+        name: row.name,
+        location: row.location?.trim() || ex?.location || "",
+        containerId: row.containerId || null,
+        placeId: row.placeId || null,
+        stock: row.stock,
+        count: row.count,
+        note: row.note,
+        learnAlias: alias,
+        forceNew: payload.forceNew,
+      });
+    }
+  });
+  if (!ok) {
+    inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "preview", error: "Could not save." };
+    render();
+    return false;
+  }
+  const savedNew = proposal.pickId === "new" || proposal.forceNew || !proposal.itemId;
+  lastInventoryItemId = inventory.items.at(-1)?.id || lastInventoryItemId;
+  revealNewInventoryItem();
+  resetInlineInventoryUpdate();
+  showToast(rows.length > 1 ? `Saved ${rows.length} items` : `${savedNew ? "Added" : "Updated"} ${proposal.name}`);
+  render();
+  return true;
+}
 
 async function proposeInventoryUpdate(text) {
   const said = String(text || "").trim();
@@ -5253,13 +5361,6 @@ function saveInventoryChange(change, verb) {
   showToast(`${verb} ${saved.name}`, { action: "inv-undo", actionLabel: "Undo" });
 }
 
-function saveInventoryQuickSaid(event) {
-  event.preventDefault();
-  if (inventoryInlineUpdate.phase === "think") return;
-  const said = new FormData(event.target).get("said");
-  inventoryInlineUpdate.draftText = String(said || "");
-  proposeInventoryUpdate(said);
-}
 
 function saveInventoryQuickConfirm(event) {
   event.preventDefault();
@@ -5437,25 +5538,34 @@ function handleInventoryClick(action, target, event) {
     event.preventDefault();
     stopListening();
     const seed = String(extra || "").trim();
-    resetInlineInventoryUpdate();
-    inventoryInlineUpdate.draftText = seed ? `Add: ${seed}` : "";
+    resetInlineInventoryUpdate({ keepDraft: true });
+    const line = seed ? `Add: ${seed}` : "";
+    inventoryInlineUpdate.draftText = line;
+    inventorySearch.text = line;
     render();
     focusInvQuickInput();
+    runInventoryUnifiedInput(line);
   }
   if (action === "inv-edit") { event.preventDefault(); stopListening(); openInventoryItem(id); }
   if (action === "inv-view") { inventoryView = id === "shop" ? "shop" : "items"; render(); }
   if (action === "inv-reload") loadInventory().then(render);
   if (action === "inv-undo") { event.preventDefault(); undoInventory(); }
   if (action === "inv-share-list") shareShoppingList();
-  if (action === "inv-search-mic") {
+  if (action === "inv-unified-mic") {
     event.preventDefault();
-    if (searchListening) { activeListen?.stop(); return; }
-    startSearchListening();
+    if (boxListening) { activeListen?.stop(); return; }
+    startUnifiedListening();
   }
-  if (action === "inv-add-mic") {
+  if (action === "inv-preview-save") {
     event.preventDefault();
-    if (addListening) { activeListen?.stop(); return; }
-    startAddListening();
+    if (inventoryInlineUpdate.phase === "think") return;
+    const said = inventoryInlineUpdate.text || inventoryInlineUpdate.draftText;
+    commitInventoryProposalFromSmart(said);
+  }
+  if (action === "inv-preview-edit") {
+    event.preventDefault();
+    const said = inventoryInlineUpdate.text || inventoryInlineUpdate.draftText;
+    proposeInventoryUpdate(said);
   }
   if (action === "inv-listen") {
     event.preventDefault();

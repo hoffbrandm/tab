@@ -1676,6 +1676,43 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   padding: 0 14px;
   min-height: 44px;
 }
+.inv-add-preview {
+  margin: 12px 0 0;
+  padding: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.inv-add-preview-title {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+.inv-add-preview-fields {
+  margin: 0 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.inv-add-preview-fields div {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr;
+  gap: 8px;
+  align-items: baseline;
+}
+.inv-add-preview-fields dt {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+.inv-add-preview-fields dd {
+  margin: 0;
+  font-weight: 500;
+}
+.inv-add-preview-actions {
+  display: grid;
+  gap: 10px;
+}
 .inv-inline-confirm {
   margin: 10px 0 calc(14px + env(safe-area-inset-bottom));
   padding: 14px 14px 0;
@@ -1787,6 +1824,7 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   -webkit-appearance: none;
   appearance: none;
 }
+.inv-unified-panel #inv-results,
 .inv-search-panel #inv-results {
   margin-top: 12px;
 }

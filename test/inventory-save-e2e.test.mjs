@@ -64,7 +64,8 @@ test("WebKit 390px: manual add and voice confirm save three items into the list"
   }
 
   await page.fill("#inv-quick-said", "Picture hooks in the kitchen drawer");
-  await page.locator(".inv-add-submit").tap();
+  await page.waitForSelector(".inv-add-preview", { timeout: 15000 });
+  await page.locator('[data-action="inv-preview-edit"]').tap();
   await page.waitForSelector("#inv-quick-confirm-form .sheet-save-bar", { timeout: 15000 });
   const voiceName = await page.inputValue('#inv-quick-confirm-form input[name="name"]');
   assert.ok(voiceName.trim(), "voice check should propose an item name");
