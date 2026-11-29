@@ -327,8 +327,9 @@ const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7
 const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|a dozen)";
 const OF_THEM = "(?: of (?:them|those|these|'em|it|the [a-z ]+?))?";
 
-// Order matters: "running out" and "nearly run out" are low, not out.
+// Order matters: generic "running out" is low; "running out of …" is out.
 const STOCK_RULES = [
+  ["out", /\brunning out of\b/, "out"],
   ["low", new RegExp(`\\b(?:running (?:out|low)|run(?:ning)? short|getting low|nearly (?:run |ran )?(?:out|gone|finished|empty)|almost (?:run |ran )?(?:out|gone|finished|empty)|not (?:got )?(?:many|much|enough|a lot)(?: left)?|only (?:got |have |got about |about )?(?:a couple|a few|a handful|a little|a bit|\\bone\\b|\\btwo\\b|\\bthree\\b|${NUM}|the one)${OF_THEM}(?: left| remaining)?|just (?:a couple|a few|\\bone\\b|\\btwo\\b|${NUM})${OF_THEM} left|(?:a couple|a few|a handful|${NUM})${OF_THEM} (?:left|remaining)|last (?:one|few|couple|pack|packet|box|bottle|roll|bag|tin|tube)|need (?:to (?:buy|get|order) )?(?:more|some more)|need to (?:buy|get|order|restock)|(?:should|must) (?:buy|get|order) (?:more|some)|(?:buy|get|order) more|we'?ve (?:only )?got a couple|we have (?:only )?a couple|there(?:'s| is| are) (?:only )?a couple|low (?:on|stock)|\\blow\\b|few left|hardly any)`), "low"],
   ["out", /\b(?:(?:have |we've |we have |'ve )?(?:run|ran) out|out of (?:stock|them|those|these|it)|we(?:'re| are) out|none left|no more(?: left)?|nothing left|none at all|all gone|(?:all )?used up|used (?:them|it|those|these) (?:all )?up|used (?:all of )?(?:them|it) all|used the last(?:\s+of)?|finished (?:them|it|those|the lot)|(?:is|are|it's|they're) finished|\bfinished\b|(?:is|are|it's|they're) empty|there(?:'s| is| are) none|(?:got|have) none|zero left|none\b|(?:don't|do not|dont) have any|(?:haven't|have not) got any|we(?:'re| are) empty|out of stock)/, "out"],
   ["plenty", /\b(?:loads|plenty|lots|a lot|tons|heaps|masses|hundreds|half (?:a |the )?(?:box|pack|packet|bag|roll|tin|tub|bottle|tube)|full (?:box|pack|bag|set|tub|tin)|stocked up|restocked|topped up|well stocked|bought (?:more|loads|lots|some|a new|new)|new (?:box|pack|packet|bag|set|roll)|a good (?:amount|number|supply|few)|more than enough|enough|a load|a ton|shed ?loads|loads left|we're fine|we are fine|good for now|all good)\b/, "plenty"],
@@ -519,11 +520,18 @@ function splitClauses(text) {
 function parseCommaNaturalLanguage(t) {
   const parts = t.split(/\s*,\s*/).map((part) => part.trim()).filter(Boolean);
   if (parts.length < 2) return null;
-  const hasBelongClause = parts.slice(1).some((part) => BELONGS_IN.test(part) || IT_IS_IN.test(part));
+  const hasBelongClause = parts.slice(1).some(
+    (part) =>
+      BELONGS_IN.test(part) ||
+      IT_IS_IN.test(part) ||
+      /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+in\s+/i.test(part) ||
+      /^(?:in|at|into|inside|on)\s+/i.test(part),
+  );
   if (!hasBelongClause) return null;
   if (VERB_LEAD.test(t) && /\b(?:put|moved|placed|stashed|took|left|stored)\b/.test(t)) return null;
   let itemText = parts[0];
   let locationRaw = "";
+  let commaCount = null;
   let stock = detectStock(t);
   for (const part of parts.slice(1)) {
     const local = detectStock(part);
@@ -539,6 +547,16 @@ function parseCommaNaturalLanguage(t) {
       if (local) stock = stock || local;
       continue;
     }
+    const qtyIn = stripped.match(
+      /^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+in\s+(?:the\s+)?(.+)$/i,
+    );
+    if (qtyIn && !locationRaw) {
+      const token = qtyIn[1].toLowerCase();
+      commaCount = NUM_WORDS[token] ?? Number(qtyIn[1]);
+      locationRaw = `in ${qtyIn[2].replace(LOCATION_CUT, "").trim()}`;
+      if (local) stock = stock || local;
+      continue;
+    }
     const prep = stripped.match(/^(?:in|at|into|inside|on)\s+(?:the\s+)?(.+)$/i);
     if (prep && !locationRaw) {
       locationRaw = stripped.replace(LOCATION_CUT, "").trim();
@@ -549,7 +567,7 @@ function parseCommaNaturalLanguage(t) {
   }
   itemText = cleanItemPhrase(itemText);
   if (!itemText) return null;
-  return { itemText, locationRaw, stock };
+  return { itemText, locationRaw, stock, count: commaCount };
 }
 
 /** Strip what said the stock level from a clause; a clause that only said that is dropped. */
@@ -570,7 +588,12 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   let t = autocorrectDictation(normalise(said).replace(FILLERS, " ").replace(/\s+/g, " ").trim(), { items });
   const commaNatural = parseCommaNaturalLanguage(t);
   let stock = commaNatural?.stock || detectStock(t);
-  let count = stock?.count ?? extractQuantityCount(said) ?? extractQuantityCount(t) ?? null;
+  let count =
+    commaNatural?.count ??
+    stock?.count ??
+    extractQuantityCount(said) ??
+    extractQuantityCount(t) ??
+    null;
 
   // Clauses that only state the stock ("we've got loads") come out; one that
   // also names the thing ("we've run out of bin bags") keeps the name.
@@ -654,9 +677,31 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
       locationRaw = `in ${tail[2]}`;
     }
   }
+  {
+    const nt = normalise(itemText);
+    const leadRest = nt.match(/^(one|two|three|four|five|six|seven|eight|nine|ten)\s+of\s+(?:them|those|these|'em|it)\s+(.+)$/);
+    if (leadRest) {
+      count = count ?? (NUM_WORDS[leadRest[1]] ?? Number(leadRest[1]) ?? null);
+      itemText = leadRest[2];
+    } else if (/^(?:one|two|three|four|five|six|seven|eight|nine|ten)\s+of\s+(?:them|those|these|'em|it)\b/.test(nt)) {
+      count = count ?? extractQuantityCount(itemText);
+      itemText = "";
+    }
+  }
   itemText = cleanItemPhrase(itemText);
   if (/^(?:put|got|have|we|i)$/.test(itemText)) itemText = "";
   locationRaw = locationRaw.replace(/^[\s,]+/, "");
+  if (count == null && locationRaw) {
+    const locCount = locationRaw.match(/^\s*(?:about\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+in\b/i);
+    if (locCount) {
+      const token = locCount[1].toLowerCase();
+      count = NUM_WORDS[token] ?? Number(locCount[1]);
+      locationRaw = locationRaw.replace(
+        /^\s*(?:about\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+in\b/i,
+        "in",
+      );
+    }
+  }
   const locationTrim = normalise(locationRaw).replace(/[,.]/g, " ").replace(/\s+/g, " ").trim();
   const locationIsHere = HERE.test(locationTrim) && !formatLocation(locationRaw);
   if (WHERE_IT_WAS.test(locationTrim)) { keepLocation = true; locationRaw = ""; }
@@ -693,8 +738,12 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   const rawName = item ? item.name : formatDisplayName(pronoun ? "" : itemText);
   const name = stripQuantityPhrasesFromName(rawName) || rawName;
   let note = "";
-  if (count != null && !note) note = "";
-  else if (stock?.vague === "half" || /\bhalf (?:a |the )?(?:box|pack)/.test(t)) note = "About half left";
+  if (stock?.phrase && /\b(?:loads|lots)\b/i.test(stock.phrase)) {
+    note = stock.phrase.replace(/^(?:we(?:'ve| have) got )/i, "").replace(/^\s*we(?:'ve| have)\s+/i, "").trim();
+    note = note.charAt(0).toUpperCase() + note.slice(1);
+  }
+  if (count != null) note = note.replace(/\babout \d+ left\b/i, "").trim();
+  else if (stock?.vague === "half" || /\bhalf (?:a |the )?(?:box|pack)/.test(t)) note = note || "About half left";
   const proposal = {
     said,
     itemText,

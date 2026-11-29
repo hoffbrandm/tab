@@ -35,6 +35,9 @@ test("quantity of them stripped from item name", () => {
 test("RJ45 and Cat 5 casing in formatDisplayName", () => {
   assert.equal(formatDisplayName("male rj45 plug"), "Male RJ45 plug");
   assert.equal(formatDisplayName("cat 5 cable"), "Cat 5 cable");
+  assert.equal(formatDisplayName("Short Cat 5 cable"), "Short Cat 5 cable");
+  assert.equal(formatDisplayName("patch cat 5e lead"), "Patch Cat 5e lead");
+  assert.equal(formatDisplayName("long cat 6 run"), "Long Cat 6 run");
   assert.equal(formatDisplayName("2.5 mm wire"), "2.5 mm wire");
 });
 

@@ -79,7 +79,10 @@ const PHRASE_FIXES = [
   [/\bprinter compliment\b/g, "printer filament"],
   [/\brj\s*40\b/gi, "rj45"],
   [/\btiming sockets?\b/gi, "timer plug"],
-  [/\bplug in rj\d+/gi, "rj45 connectors"],
+  [/\bplug in rj\s*\d+\s*connecters?\b/gi, "rj45 connectors"],
+  [/\bplug in rj\s*\d+\s*connectors?\b/gi, "rj45 connectors"],
+  [/\bethanet\b/gi, "ethernet"],
+  [/\bmail plug\b/gi, "male plug"],
 ];
 
 /** Light autocorrect toward known item/alias words and common dictation slips. */
@@ -88,14 +91,10 @@ export function autocorrectDictation(text, inventory) {
   const vocabList = [...vocab];
   let out = normalise(text);
   for (const [pattern, replacement] of PHRASE_FIXES) {
-    if (tokens(replacement).every((word) => vocab.has(word) || vocab.has(singular(word)))) {
-      out = out.replace(pattern, replacement);
-    }
+    out = out.replace(pattern, replacement);
   }
   for (const [wrong, right] of CONFUSION_PAIRS) {
-    if (vocab.has(right) || vocab.has(singular(right))) {
-      out = out.replace(new RegExp(`\\b${wrong}\\b`, "g"), right);
-    }
+    out = out.replace(new RegExp(`\\b${wrong}\\b`, "g"), right);
   }
   out = out
     .split(" ")
