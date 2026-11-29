@@ -8,6 +8,7 @@ const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7
 const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|dozen)";
 
 const STRIP_FROM_NAME = [
+  new RegExp(`\\b(?:${NUM}) of (?:them|those|these|'em|it)\\b`, "gi"),
   new RegExp(`\\bwe(?:'ve| have) (?:got |)(?:only |)(?:about |around |roughly )?${NUM}(?: of (?:them|those|these|'em|it))?(?: left| remaining)?\\b`, "gi"),
   new RegExp(`\\bwe(?:'ve| have) only(?: got| have)? (?:about |around )?${NUM}(?: of (?:them|those|these|'em|it))?(?: left| remaining)?\\b`, "gi"),
   new RegExp(`\\b(?:there(?:'s| is| are)|they(?:'re| are)|i(?:'ve| have)) (?:only |)(?:about |around )?${NUM}(?: left| remaining| of them)?\\b`, "gi"),
@@ -49,6 +50,8 @@ export function extractQuantityCount(text) {
   if (m2) return parseCountToken(m2[1]);
   const m3 = t.match(new RegExp(`\\bwe have (${NUM}) of them\\b`));
   if (m3) return parseCountToken(m3[1]);
+  const mWe = t.match(new RegExp(`\\bwe have (${NUM})\\b`));
+  if (mWe) return parseCountToken(mWe[1]);
   const m4 = t.match(new RegExp(`\\b(${NUM})\\s+of\\s+(?:them|those|these|'em|it)\\b`));
   if (m4) return parseCountToken(m4[1]);
   return null;

@@ -177,12 +177,12 @@ export function mergeInventories(local, remote, now = new Date()) {
   const a = parseInventory(local);
   const b = parseInventory(remote);
   const cutoff = new Date(now.getTime() - TOMBSTONE_DAYS * 86400000).toISOString();
-  const { places, containers } = mergePlacesAndContainers(a, b);
   const tombs = new Map();
   for (const entry of [...a.deleted, ...b.deleted]) {
     if (entry.at < cutoff) continue;
     if (!tombs.has(entry.id) || tombs.get(entry.id) < entry.at) tombs.set(entry.id, entry.at);
   }
+  const { places, containers } = mergePlacesAndContainers(a, b, tombs);
   const byId = new Map();
   for (const item of [...b.items, ...a.items]) {
     const held = byId.get(item.id);
@@ -261,11 +261,16 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
   return { item, before: null };
 }
 
+export function recordInventoryTombstone(inventory, id, at = new Date().toISOString()) {
+  if (!id) return;
+  inventory.deleted = [...(inventory.deleted || []).filter((entry) => entry.id !== id), { id, at }];
+}
+
 export function removeItem(inventory, id, now = new Date()) {
   const item = inventory.items.find((row) => row.id === id);
   if (!item) return null;
   inventory.items = inventory.items.filter((row) => row.id !== id);
-  inventory.deleted = [...(inventory.deleted || []).filter((entry) => entry.id !== id), { id, at: now.toISOString() }];
+  recordInventoryTombstone(inventory, id, now.toISOString());
   return item;
 }
 
@@ -414,7 +419,9 @@ function stripStockPhrases(text) {
 }
 
 function cleanItemPhrase(text) {
-  let item = stripStockPhrases(text).replace(FILLERS, " ").split(",")[0].replace(/[,.;:!?]+/g, " ").replace(/\s+/g, " ").trim();
+  let item = stripStockPhrases(text).replace(FILLERS, " ").split(",")[0]
+    .replace(/(?<!\d)\.(?!\d)|[,;:!?]+/g, " ")
+    .replace(/\s+/g, " ").trim();
   item = item.replace(VERB_LEAD, "").replace(LEADS, "").trim();
   for (let i = 0; i < 3; i += 1) {
     item = item.replace(/^back\s+/, "").replace(DETERMINERS, "").replace(CONTAINER_OF, "").trim();
@@ -503,8 +510,9 @@ export function matchLocation(location, known) {
 }
 
 function splitClauses(text) {
-  const boundary = /\s*[,;.!?]+\s*|\s+(?:and|but|so|cos|because)\s+(?=(?:we|we've|we have|we're|there|there's|there are|only|i've|i have|it's|they're|got|just|not|nearly|almost|running|loads|plenty|lots|none|all|need|i think|they are|it is|that's|it|they)\b)/i;
-  return text.split(boundary).map((part) => part.trim()).filter(Boolean);
+  const safe = String(text || "").replace(/(\d)\.(\d)/g, "$1\u0000$2");
+  const boundary = /\s*[,;!?]+\s*|\s(?=\.)\s*|\s*\.(?!\d)\s*|\s+(?:and|but|so|cos|because)\s+(?=(?:we|we've|we have|we're|there|there's|there are|only|i've|i have|it's|they're|got|just|not|nearly|almost|running|loads|plenty|lots|none|all|need|i think|they are|it is|that's|it|they)\b)/i;
+  return safe.split(boundary).map((part) => part.replace(/\u0000/g, ".").trim()).filter(Boolean);
 }
 
 /** Terse natural language: "hooks, it belongs in the office, but we don't have any". */
@@ -685,7 +693,7 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
   const rawName = item ? item.name : formatDisplayName(pronoun ? "" : itemText);
   const name = stripQuantityPhrasesFromName(rawName) || rawName;
   let note = "";
-  if (count != null) note = note || `About ${count} left`;
+  if (count != null && !note) note = "";
   else if (stock?.vague === "half" || /\bhalf (?:a |the )?(?:box|pack)/.test(t)) note = "About half left";
   const proposal = {
     said,
