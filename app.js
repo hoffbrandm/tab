@@ -4231,14 +4231,14 @@ function inventoryItemPickMarkup(p) {
   const options = [
     ...rows.map((row) => ({
       id: row.id,
-      title: row.name,
+      title: `Update ${row.name}`,
       meta: [row.location, STOCK_LABELS[row.stock]].filter(Boolean).join(" · "),
       selected: pickId === row.id,
     })),
     {
       id: "new",
-      title: `New item: ${typed}`,
-      meta: "",
+      title: `Add new: ${typed}`,
+      meta: "Separate line in the list",
       selected: pickId === "new" || !pickId,
     },
   ];
@@ -5160,6 +5160,14 @@ function revealNewInventoryItem() {
   inventorySearch = { text: "", found: null };
 }
 
+/** Voice/check saves honour pickId only — never a silent fuzzy merge at save time. */
+function inventorySavePayloadFromProposal(row) {
+  const pickId = row.pickId ?? (row.itemId || "new");
+  const forceNew = pickId === "new" || row.forceNew === true;
+  const itemId = forceNew ? null : (pickId !== "new" ? pickId : row.itemId || null);
+  return { itemId, forceNew };
+}
+
 function saveInventoryChange(change, verb) {
   let saved = null;
   const ok = changeInventory(() => {
@@ -5193,21 +5201,13 @@ function saveInventoryQuickConfirm(event) {
   applyProposalLocationPick(inventory, p);
   const learnAlias = p.heardItemName && normaliseItemKey(p.heardItemName) !== normaliseItemKey(p.name) ? p.heardItemName : "";
   const rows = p.aiProposals?.length > 1 ? p.aiProposals : [p];
-  let existing = p.itemId ? inventoryItem(p.itemId) : null;
-  if (!existing && !p.forceNew) {
-    const found = findExistingByName(inventory, p.name);
-    if (found) existing = found.item;
-  }
   const ok = changeInventory(() => {
     for (const row of rows) {
-      let ex = row.itemId ? inventoryItem(row.itemId) : null;
-      if (!ex && !row.forceNew) {
-        const found = findExistingByName(inventory, row.name);
-        if (found) ex = found.item;
-      }
       const alias = row === p ? learnAlias : "";
+      const payload = inventorySavePayloadFromProposal(row);
+      const ex = payload.itemId ? inventoryItem(payload.itemId) : null;
       applyUpdate(inventory, {
-        itemId: ex?.id || null,
+        itemId: payload.itemId,
         name: row.name,
         location: row.location?.trim() || ex?.location || "",
         containerId: row.containerId || null,
@@ -5216,17 +5216,18 @@ function saveInventoryQuickConfirm(event) {
         count: row.count,
         note: row.note,
         learnAlias: alias,
-        forceNew: Boolean(row.forceNew && !ex),
+        forceNew: payload.forceNew,
       });
     }
   });
   if (!ok) return;
+  const savedNew = p.pickId === "new" || p.forceNew || !p.itemId;
   lastInventoryItemId = inventory.items.at(-1)?.id || lastInventoryItemId;
   revealNewInventoryItem();
   resetInlineInventoryUpdate();
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
-  showToast(rows.length > 1 ? `Saved ${rows.length} items` : `${existing ? "Updated" : "Added"} ${p.name}`);
+  showToast(rows.length > 1 ? `Saved ${rows.length} items` : `${savedNew ? "Added" : "Updated"} ${p.name}`);
 }
 
 function saveInventoryUpdate(event) {
@@ -5242,24 +5243,16 @@ function saveInventoryUpdate(event) {
   const p = modal.proposal;
   if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
   applyProposalLocationPick(inventory, p);
-  let existing = p.itemId ? inventoryItem(p.itemId) : null;
-  if (!existing && !p.forceNew) {
-    const found = findExistingByName(inventory, p.name);
-    if (found) existing = found.item;
-  }
   const learnAlias = p.heardItemName && normaliseItemKey(p.heardItemName) !== normaliseItemKey(p.name) ? p.heardItemName : "";
   const rows = p.aiProposals?.length > 1 ? p.aiProposals : [p];
   const ok = changeInventory(() => {
     for (const row of rows) {
-      let ex = row.itemId ? inventoryItem(row.itemId) : null;
-      if (!ex && !row.forceNew) {
-        const found = findExistingByName(inventory, row.name);
-        if (found) ex = found.item;
-      }
       const alias = row === p ? learnAlias : "";
       applyProposalLocationPick(inventory, row);
+      const payload = inventorySavePayloadFromProposal(row);
+      const ex = payload.itemId ? inventoryItem(payload.itemId) : null;
       applyUpdate(inventory, {
-        itemId: ex?.id || null,
+        itemId: payload.itemId,
         name: row.name,
         location: row.location?.trim() || ex?.location || "",
         containerId: row.containerId || null,
@@ -5268,17 +5261,18 @@ function saveInventoryUpdate(event) {
         count: row.count,
         note: row.note,
         learnAlias: alias,
-        forceNew: Boolean(row.forceNew && !ex),
+        forceNew: payload.forceNew,
       });
     }
   });
   if (!ok) return;
+  const savedNew = p.pickId === "new" || p.forceNew || !p.itemId;
   lastInventoryItemId = inventory.items.at(-1)?.id || lastInventoryItemId;
   revealNewInventoryItem();
   modal = null;
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
-  showToast(rows.length > 1 ? `Saved ${rows.length} items` : `${existing ? "Updated" : "Added"} ${p.name}`);
+  showToast(rows.length > 1 ? `Saved ${rows.length} items` : `${savedNew ? "Added" : "Updated"} ${p.name}`);
 }
 
 function saveInventoryItem(event) {
@@ -5289,15 +5283,17 @@ function saveInventoryItem(event) {
   if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
   const data = new FormData(event.target);
   const loc = manualLocationChangeFromForm(data, p.itemId ? inventoryItem(p.itemId) : null);
+  const editing = Boolean(p.itemId);
   saveInventoryChange({
-    itemId: p.itemId,
+    itemId: editing ? p.itemId : null,
     name: p.name,
     stock: p.stock,
     count: parseCountField(data) ?? p.count,
     note: p.note,
     aliases: String(p.aliasesText || "").split(",").map((alias) => alias.trim()).filter(Boolean),
+    forceNew: !editing,
     ...loc,
-  }, p.itemId ? "Saved" : "Added");
+  }, editing ? "Saved" : "Added");
 }
 
 function removeInventoryItem(id) {
