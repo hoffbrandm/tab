@@ -11,6 +11,7 @@ import {
 import { formatDisplayName } from "./inventory-text.js";
 import { findExistingByName } from "./inventory-match.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
+import { stripQuantityPhrasesFromName } from "./inventory-name-cleanup.js";
 import { findPlace, resolveLocationOnProposal } from "./inventory-places.js";
 
 const STOCK_MAP = { plenty: "plenty", low: "low", out: "out", unchanged: null };
@@ -38,6 +39,7 @@ const UPDATE_SCHEMA = `{
       "container": "box, drawer, or bag name when mentioned, else empty string",
       "place": ["room","area","path"],
       "stock": "plenty|low|out|unchanged",
+      "count": 0,
       "note": ""
     }
   ]
@@ -53,7 +55,8 @@ export function systemPrompt(mode, context) {
   const ctx = JSON.stringify(context);
   if (mode === "update") {
     return `You parse household inventory updates from dictated English. Output ONLY valid JSON matching this schema (no markdown):\n${UPDATE_SCHEMA}\n`
-      + `Rules: use exact item names from context only when they mean the same thing (same model/size codes: CR2016≠CR2032, AA≠AAA, M3≠M4, 1.75mm≠2.85mm); `
+      + `Rules: copy item names from the user's words exactly — do not paraphrase or merge quantity phrases into the item name; put counts in count (integer) when stated ("three of them" → count 3). `
+      + `Use exact item names from context only when they mean the same thing (same model/size codes: CR2016≠CR2032, AA≠AAA, M3≠M4, 1.75mm≠2.85mm); `
       + `Set container and place separately when you can: container is the box/drawer/bag; place is the room/area only (array of path segments, outer first). Example: sticky stuff box in the walk-in → container "Sticky stuff box", place ["Walk-in"]. Do not put the room inside container. `
       + `stock plenty|low|out|unchanged; action add for new items, move when location changes, update_stock when only quantity changes, took_out when removed from storage but kept on list, remove when deleted. `
       + `Split multiple items in one utterance into multiple changes. Ignore filler like "it belongs in". Map "don't have any"/"none left" to stock out. `
@@ -86,7 +89,11 @@ export function validateUpdatePayload(data) {
       ? row.place.map((p) => String(p || "").trim()).filter(Boolean).slice(0, 6)
       : [];
     const note = String(row.note || "").trim().slice(0, 200);
-    changes.push({ action, item, container, place, stock, note });
+    const rawCount = row.count;
+    const count = rawCount === null || rawCount === undefined || rawCount === ""
+      ? null
+      : Math.max(0, Math.min(9999, Math.round(Number(rawCount))));
+    changes.push({ action, item, container, place, stock, note, count: Number.isFinite(count) ? count : null });
   }
   return { changes };
 }
@@ -118,7 +125,7 @@ function actionToStock(action, stockToken, existing) {
 
 export function aiChangeToProposal(change, inventory, said, { lastItemId = null } = {}) {
   const items = inventory?.items || [];
-  const displayName = formatDisplayName(change.item);
+  const displayName = stripQuantityPhrasesFromName(formatDisplayName(change.item));
   let item = null;
   const exact = items.find((row) => row.name === change.item);
   if (exact) item = exact;
@@ -171,7 +178,7 @@ export function aiChangeToProposal(change, inventory, said, { lastItemId = null 
     stock,
     stockHeard: change.stock !== "unchanged",
     stockPhrase: "",
-    count: null,
+    count: change.count != null ? change.count : null,
     note: change.note || "",
     tookOut: change.action === "took_out",
     aiAction: change.action,

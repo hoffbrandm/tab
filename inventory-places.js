@@ -2,6 +2,7 @@
  * Places and containers: two-level storage location model.
  */
 
+import { cleanupItemNames } from "./inventory-name-cleanup.js";
 import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
 import { rankItemsEnhanced, normaliseItemKey } from "./inventory-match.js";
 
@@ -302,6 +303,7 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
     const dedupe = dedupeInventoryLocations(inventory, { now });
     stats.placesMerged = dedupe.placesMerged;
     stats.containersMerged = dedupe.containersMerged;
+    stats.namesCleaned = cleanupItemNames(inventory);
     syncItemLocationFields(inventory);
     return stats;
   }
@@ -349,6 +351,7 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
   const dedupe = dedupeInventoryLocations(inventory, { now });
   stats.placesMerged = dedupe.placesMerged;
   stats.containersMerged = dedupe.containersMerged;
+  stats.namesCleaned = cleanupItemNames(inventory);
   syncItemLocationFields(inventory);
   return stats;
 }
@@ -480,8 +483,10 @@ export function resolveLocationOnProposal(inventory, proposal) {
   proposal.containerId = containerId;
   proposal.placeId = placeId;
 
-  proposal.showContainerPicker = Boolean(parts.containerName || ranked.length);
-  proposal.showPlacePicker = Boolean(proposal.needsPlace || parts.placeName || proposal.showContainerPicker);
+  const containerResolved = pickContainer !== "new" && Boolean(containerId);
+  const placeResolved = Boolean(placeId);
+  proposal.showContainerPicker = Boolean(parts.containerName) && !containerResolved;
+  proposal.showPlacePicker = Boolean(proposal.needsPlace || parts.placeName) && !placeResolved;
 
   if (containerId) {
     const c = findContainer(inventory, containerId);
@@ -540,6 +545,48 @@ export function applyProposalLocationPick(inventory, proposal) {
   return proposal;
 }
 
+/** Match typed location text to existing room/box before creating orphans. */
+export function resolveLocationText(inventory, rawText) {
+  const loc = clean(rawText, 160);
+  if (!loc) return { containerId: null, placeId: null, containerName: "", placeName: "" };
+
+  if (loc.includes(" · ")) {
+    const parts = parseLegacyLocationParts(loc);
+    return {
+      containerId: null,
+      placeId: null,
+      containerName: parts.containerName,
+      placeName: parts.placeName,
+      needsPlace: parts.needsPlace,
+    };
+  }
+
+  const containerRank = rankContainers(loc, inventory);
+  if (containerRank[0]?.score >= 0.78) {
+    const c = findContainer(inventory, containerRank[0].item.id);
+    if (c) return { containerId: c.id, placeId: null, containerName: "", placeName: "" };
+  }
+
+  const placeRank = rankPlaces(loc, inventory);
+  if (placeRank[0]?.score >= 0.88) {
+    return { containerId: null, placeId: placeRank[0].item.id, containerName: "", placeName: "" };
+  }
+
+  const parts = parseLegacyLocationParts(loc);
+  if (parts.containerName && containerRank[0]?.score >= 0.65) {
+    const c = findContainer(inventory, containerRank[0].item.id);
+    if (c) return { containerId: c.id, placeId: null, containerName: "", placeName: "" };
+  }
+
+  return {
+    containerId: null,
+    placeId: null,
+    containerName: parts.containerName,
+    placeName: parts.placeName,
+    needsPlace: parts.needsPlace,
+  };
+}
+
 export function applyChangeLocation(inventory, change, item, at) {
   if (change.containerId != null || change.placeId != null || change.containerName || change.placeName) {
     attachItemLocation(inventory, item, {
@@ -558,13 +605,20 @@ export function applyChangeLocation(inventory, change, item, at) {
       item.location = "";
       return;
     }
-    const parts = parseLegacyLocationParts(loc);
     item.legacyLocation = item.legacyLocation || loc;
+    const resolved = resolveLocationText(inventory, loc);
+    if (resolved.containerId || resolved.placeId) {
+      attachItemLocation(inventory, item, {
+        containerId: resolved.containerId,
+        placeId: resolved.placeId,
+      });
+      return;
+    }
     attachItemLocation(inventory, item, {
-      containerName: parts.containerName,
-      placeName: parts.placeName,
+      containerName: resolved.containerName,
+      placeName: resolved.placeName,
     });
-    if (parts.needsPlace && item.containerId) {
+    if (resolved.needsPlace && item.containerId) {
       const c = findContainer(inventory, item.containerId);
       if (c) c.needsPlace = true;
     }

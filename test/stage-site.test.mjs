@@ -81,6 +81,7 @@ test("the real app publishes every module it imports, and only those", () => {
     "inventory-gemini-models.js",
     "inventory-match.js",
     "inventory-model-tokens.js",
+    "inventory-name-cleanup.js",
     "inventory-places.js",
     "inventory-quick-update.js",
     "inventory-semantic.js",
