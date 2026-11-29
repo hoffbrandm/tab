@@ -60,19 +60,29 @@ export function wordSimilarity(a, b) {
 
 const UPPER_TOKENS = new Set("aa aaa usb hdmi led tv pc dvd cd ssd hdd ram cpu gpu wi fi".split(" "));
 
-/** Title-style name that keeps acronyms such as 3D, AA, USB. */
+function formatWordCase(bare, index) {
+  if (!bare) return bare;
+  if (/^\d+d$/i.test(bare)) return `${bare[0]}D`;
+  if (/^usb-c$/i.test(bare)) return "USB-C";
+  if (/^rj\d+[a-z]?$/i.test(bare)) return bare.toUpperCase();
+  if (/^cat\s*\d+[a-z]?$/i.test(bare)) return bare.replace(/^cat/i, "Cat");
+  if (/^cat\d+[a-z]?$/i.test(bare)) return bare.replace(/^cat/i, "Cat");
+  if (/^\d+(\.\d+)?mm$/i.test(bare.replace(/\s/g, ""))) return bare.toLowerCase();
+  const lower = bare.toLowerCase();
+  if (UPPER_TOKENS.has(lower) || (lower.length <= 4 && /^[a-z]{2,4}$/i.test(bare) && bare === bare.toUpperCase())) {
+    return bare.toUpperCase();
+  }
+  if (index === 0) return bare.charAt(0).toUpperCase() + bare.slice(1).toLowerCase();
+  return bare.toLowerCase();
+}
+
+/** Title-style name that keeps acronyms such as 3D, AA, USB, RJ45, Cat 5. */
 export function formatDisplayName(text) {
   const raw = String(text || "").replace(/\s+/g, " ").trim();
   if (!raw) return "";
   return raw.split(" ").map((word, index) => {
     const bare = word.replace(/^'+|'+$/g, "");
-    if (/^\d+d$/i.test(bare)) return `${bare[0]}D`;
-    const lower = bare.toLowerCase();
-    if (UPPER_TOKENS.has(lower) || (lower.length <= 4 && /^[a-z]{2,4}$/i.test(bare) && bare === bare.toUpperCase())) {
-      return bare.toUpperCase();
-    }
-    if (index === 0) return bare.charAt(0).toUpperCase() + bare.slice(1).toLowerCase();
-    return bare.toLowerCase();
+    return formatWordCase(bare, index);
   }).join(" ");
 }
 

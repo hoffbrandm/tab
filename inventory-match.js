@@ -49,6 +49,11 @@ const CONFUSION_PAIRS = [
   ["print", "printer"],
   ["filaments", "filament"],
   ["papers", "paper"],
+  ["ethanet", "ethernet"],
+  ["connecters", "connectors"],
+  ["connecter", "connector"],
+  ["timing", "timer"],
+  ["mail", "male"],
 ];
 
 function itemList(source) {
@@ -72,6 +77,9 @@ const PHRASE_FIXES = [
   [/\b3d printed complement\b/g, "3d printer filament"],
   [/\bprinted complement\b/g, "printer filament"],
   [/\bprinter compliment\b/g, "printer filament"],
+  [/\brj\s*40\b/gi, "rj45"],
+  [/\btiming sockets?\b/gi, "timer plug"],
+  [/\bplug in rj\d+/gi, "rj45 connectors"],
 ];
 
 /** Light autocorrect toward known item/alias words and common dictation slips. */

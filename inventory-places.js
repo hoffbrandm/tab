@@ -18,6 +18,11 @@ function newId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function recordLocationTombstone(inventory, id, at) {
+  if (!id) return;
+  inventory.deleted = [...(inventory.deleted || []).filter((entry) => entry.id !== id), { id, at }];
+}
+
 function looksLikePlace(text) {
   const n = normalise(text);
   if (ROOM_WORDS.test(n) && !CONTAINER_WORDS.test(n)) return true;
@@ -150,6 +155,7 @@ export function dedupeInventoryLocations(inventory, { now = new Date() } = {}) {
       keptPlaces.push(place);
     } else {
       placeRemap.set(place.id, kept.id);
+      recordLocationTombstone(inventory, place.id, at);
       placesMerged += 1;
       if (formatDisplayName(place.name).length > kept.name.length) kept.name = formatDisplayName(place.name);
       if (place.updatedAt > kept.updatedAt) kept.updatedAt = place.updatedAt;
@@ -176,6 +182,7 @@ export function dedupeInventoryLocations(inventory, { now = new Date() } = {}) {
       keptContainers.push(container);
     } else {
       containerRemap.set(container.id, kept.id);
+      recordLocationTombstone(inventory, container.id, at);
       containersMerged += 1;
       if (!kept.placeId && pid) {
         kept.placeId = pid;
@@ -625,14 +632,14 @@ export function applyChangeLocation(inventory, change, item, at) {
   }
 }
 
-export function mergePlacesAndContainers(local, remote) {
+export function mergePlacesAndContainers(local, remote, tombstones = new Map()) {
   const mergeById = (a, b) => {
     const map = new Map();
     for (const row of [...b, ...a]) {
       const held = map.get(row.id);
       if (!held || held.updatedAt <= row.updatedAt) map.set(row.id, { ...row });
     }
-    return [...map.values()];
+    return [...map.values()].filter((row) => !(tombstones.has(row.id) && tombstones.get(row.id) >= row.updatedAt));
   };
   return {
     places: mergeById(local.places || [], remote.places || []),
@@ -707,6 +714,7 @@ export function deletePlace(inventory, placeId, { moveToPlaceId = null, now = ne
     item.location = formatItemLocation(inventory, item);
   }
   inventory.places = (inventory.places || []).filter((row) => row.id !== placeId);
+  recordLocationTombstone(inventory, placeId, at);
   syncItemLocationFields(inventory);
   return { ok: true };
 }
@@ -725,6 +733,7 @@ export function deleteContainer(inventory, containerId, { now = new Date() } = {
     item.location = formatItemLocation(inventory, item);
   }
   inventory.containers = (inventory.containers || []).filter((row) => row.id !== containerId);
+  recordLocationTombstone(inventory, containerId, at);
   syncItemLocationFields(inventory);
   return { ok: true };
 }

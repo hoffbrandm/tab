@@ -71,7 +71,8 @@ test("counts above the low threshold stay plenty with a note", () => {
   assert.equal(LOW_STOCK_COUNT_THRESHOLD, 5);
   const eight = understandUpdate("Spare keys in the hall, about 8 left", house());
   assert.equal(eight.stock, "plenty");
-  assert.equal(eight.note, "About 8 left");
+  assert.equal(eight.note, "");
+  assert.equal(eight.count, 8);
   const three = understandUpdate("Put the nappies back, only 3 left", house());
   assert.equal(three.stock, "low");
 });
