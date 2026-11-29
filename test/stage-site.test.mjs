@@ -94,6 +94,7 @@ test("the real app publishes every module it imports, and only those", () => {
     "modal-sticky-save.js",
     "persist-queue.js",
     "session.js",
+    "sheet-body-lock.js",
     "store.js",
     "swipe-row.js",
   ]);

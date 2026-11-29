@@ -74,11 +74,9 @@ test("WebKit 390px: Rooms & boxes entry visible and filters on tap", async (t) =
   }, SEED);
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.click('[data-action="local-workbook"]');
-  await page.goto(`http://127.0.0.1:${port}/#/inventory`);
-  await page.waitForSelector(".inv-rooms-entry", { timeout: 15000 });
-  const box = await page.locator(".inv-rooms-entry").boundingBox();
-  assert.ok(box && box.width >= 280, "Rooms & boxes button spans the narrow viewport");
-  await page.locator(".inv-rooms-entry").click();
+  await page.goto(`http://127.0.0.1:${port}/#/more`);
+  await page.waitForSelector('[data-action="inv-locations-manage"]', { timeout: 15000 });
+  await page.locator('[data-action="inv-locations-manage"]').first().tap();
   await page.waitForSelector("#inv-locations-form", { timeout: 8000 });
   await page.locator('[data-action="inv-show-place"][data-id="p-garage"]').click();
   await page.waitForSelector("#inv-locations-form", { state: "detached", timeout: 8000 });

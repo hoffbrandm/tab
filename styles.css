@@ -347,6 +347,8 @@ select:focus-visible {
   align-items: flex-end;
   pointer-events: auto;
   isolation: isolate;
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 .scrim {
   position: absolute;
@@ -383,6 +385,7 @@ select:focus-visible {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding-bottom: 8px;
   display: grid;
@@ -414,6 +417,10 @@ select:focus-visible {
 .sheet-save-bar .primary.wide { width: 100%; margin: 0; }
 body.modal-open #app {
   pointer-events: none;
+}
+body.modal-open,
+body[data-sheet-scroll-lock="1"] {
+  overscroll-behavior: none;
 }
 .modal-head {
   display: flex;
@@ -1651,6 +1658,8 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   display: grid;
   gap: 14px;
@@ -1933,11 +1942,61 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
 }
 .inv-loc-boxes { margin: 8px 0 0; padding: 0; }
 .inv-browse {
+  margin: 0 0 12px;
+}
+.inv-browse-top {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 10px 14px;
   align-items: flex-end;
-  margin: 0 0 12px;
+  justify-content: space-between;
+}
+.inv-browse-manage {
+  font-size: 0.88rem;
+  padding: 8px 0 10px;
+  white-space: nowrap;
+}
+.inv-item-list {
+  display: grid;
+  gap: 2px;
+}
+.inv-item-row {
+  align-items: flex-start;
+  text-align: left;
+  gap: 10px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.inv-item-row-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.inv-item-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+.inv-count-tag {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 750;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e8f0ec;
+  color: #24594a;
+}
+.inv-item-row-where {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+.inv-actions .inv-settings-link {
+  margin: 0;
+  align-self: center;
+  text-align: right;
 }
 .inv-browse-field {
   display: flex;

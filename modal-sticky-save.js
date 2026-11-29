@@ -68,7 +68,24 @@ export function enhanceSheetSave(host) {
   if (host.classList?.contains("modal")) host.dataset.sheetEnhanced = "1";
   else host.dataset.sheetEnhanced = "1";
 
-  if (actionHost.tagName === "FORM") wireDirty(actionHost);
+  if (actionHost.tagName === "FORM") {
+    wireDirty(actionHost);
+    wireStickySubmit(actionHost);
+  }
+}
+
+/** WebKit sometimes drops implicit submit when Save sits in a sticky flex footer. */
+function wireStickySubmit(form) {
+  if (form.dataset.sheetSubmitWired === "1") return;
+  form.dataset.sheetSubmitWired = "1";
+  form.querySelectorAll(".sheet-save-bar button[type=\"submit\"], .sheet-save-bar button[type=submit]").forEach((btn) => {
+    btn.addEventListener("click", (event) => {
+      if (!form.contains(btn)) return;
+      event.preventDefault();
+      if (typeof form.requestSubmit === "function") form.requestSubmit(btn);
+      else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  });
 }
 
 export function enhanceAllSheetSaves() {
