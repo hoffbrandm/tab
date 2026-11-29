@@ -111,6 +111,7 @@ import {
 } from "./session.js";
 import { emptyStore, parseStore } from "./store.js";
 import { enhanceAllSheetSaves } from "./modal-sticky-save.js";
+import { lockBodyScroll, unlockBodyScroll } from "./sheet-body-lock.js";
 import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./swipe-row.js";
 import {
   applyProposalLocationPick,
@@ -1601,6 +1602,13 @@ function moreScreen() {
       <section class="block">
         ${sectionHead("Inventory")}
         ${lineRow({
+          edit: "inv-locations-manage",
+          id: "",
+          title: "Rooms & boxes",
+          detail: "Rooms, storage boxes, and counts",
+          amount: "<span class=\"line-chevron\" aria-hidden=\"true\">›</span>",
+        })}
+        ${lineRow({
           edit: "inv-ai-settings",
           id: "",
           title: "Smart understanding",
@@ -1725,15 +1733,20 @@ function renderModal({ focus: shouldFocus = true } = {}) {
   root.querySelector(".modal-layer")?.remove();
   if (!modal) {
     document.body.classList.remove("modal-open");
+    unlockBodyScroll();
     return;
   }
   document.body.classList.add("modal-open");
+  lockBodyScroll();
   const layer = document.createElement("div");
   layer.className = "modal-layer";
   layer.innerHTML = `<div class="scrim" data-action="close-modal"></div><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">${modalMarkup()}</section>`;
   root.append(layer);
   const focus = layer.querySelector("input:not(.visually-hidden):not([type=hidden]):not([type=checkbox]):not([type=radio]), select, button");
-  if (shouldFocus) requestAnimationFrame(() => focus?.focus());
+  requestAnimationFrame(() => {
+    enhanceAllSheetSaves();
+    if (shouldFocus) focus?.focus();
+  });
 }
 
 function modalMarkup() {
@@ -2499,9 +2512,14 @@ function removeListedItem(list, id, label) {
   showToast(`Deleted ${label}`, { action: "undo-delete", actionLabel: "Undo" });
 }
 
-function showFormError(message) {
-  const element = document.querySelector("#form-error");
-  if (element) element.textContent = message;
+function showFormError(message, root = null) {
+  const scope = root || document.querySelector("#modal-root .modal form, #inv-quick-confirm-form, #modal-root form") || document;
+  const element = scope.querySelector?.("#form-error") || scope.querySelector?.("[id='form-error']")
+    || document.querySelector("#modal-root #form-error, #inv-quick-confirm-form #form-error");
+  if (element) {
+    element.textContent = message;
+    element.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  } else showToast(message);
 }
 
 function setBusy(form, busy) {
@@ -2570,6 +2588,10 @@ function openLocalWorkbook() {
   loadInventory();
   boot = { name: "ready" };
   sync = { name: "local" };
+  window.__tabInventoryTest = () => ({
+    count: inventory.items.length,
+    names: inventory.items.map((item) => item.name).sort(),
+  });
   history.replaceState(null, "", `${location.pathname}#/home`);
   render();
 }
@@ -4273,10 +4295,9 @@ function inventoryScreen() {
   } else {
     body = `
       ${inventoryQuickUpdateSection()}
-      <button class="primary wide inv-rooms-entry" type="button" data-action="inv-locations-manage">Rooms &amp; boxes</button>
-      <button class="inv-settings-link" type="button" data-action="inv-ai-settings">Smart understanding</button>
-      <div class="inv-actions inv-actions--solo">
-        <button class="secondary wide" type="button" data-action="inv-add">Add by hand</button>
+      <div class="inv-actions">
+        <button class="primary wide" type="button" data-action="inv-add">Add item</button>
+        <button class="inv-settings-link text-button" type="button" data-action="inv-ai-settings">Smart understanding</button>
       </div>
       <form class="inv-search" id="inv-search-form" role="search">
         <label class="visually-hidden" for="inv-search">Find something</label>
@@ -4372,7 +4393,8 @@ function inventoryBrowseMarkup() {
   if (!rooms.length && !boxes.length) return "";
   const selected = inventoryBrowse.filter || "";
   return `<div class="inv-browse">
-    <label class="inv-browse-field">Location
+    <div class="inv-browse-top">
+      <label class="inv-browse-field">Location
       <select data-action="inv-filter-location">
         <option value=""${selected === "" ? " selected" : ""}>Everything</option>
         ${rooms.length ? `<optgroup label="Rooms">
@@ -4383,6 +4405,8 @@ function inventoryBrowseMarkup() {
         </optgroup>` : ""}
       </select>
     </label>
+    <button type="button" class="text-button inv-browse-manage" data-action="inv-locations-manage">Rooms &amp; boxes</button>
+    </div>
   </div>`;
 }
 
@@ -4522,6 +4546,34 @@ function inventoryContainerDeleteForm() {
   </form>`;
 }
 
+function inventoryListWhere(item) {
+  const container = item.containerId ? findContainer(inventory, item.containerId) : null;
+  const place = item.placeId ? findPlace(inventory, item.placeId)
+    : (container?.placeId ? findPlace(inventory, container.placeId) : null);
+  if (place && container) return `${place.name} › ${container.name}`;
+  if (container) return container.name;
+  if (place) return place.name;
+  return item.location || "No place yet";
+}
+
+function inventoryItemRow(item) {
+  const where = inventoryListWhere(item);
+  const countTag = item.count != null ? `<span class="inv-count-tag">${esc(String(item.count))}</span>` : "";
+  const inner = `<button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
+    <span class="inv-item-row-copy">
+      <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}</span>
+      <small class="inv-item-row-where">${esc(where)}</small>
+    </span>
+    <span class="line-amount">${stockPill(item.stock)}</span>
+  </button>`;
+  return `<div class="swipe-row" data-swipe>
+    <div class="swipe-row-actions">
+      <button class="swipe-delete" type="button" data-action="remove-inv-item" data-id="${esc(item.id)}">Delete</button>
+    </div>
+    <article class="line swipe-row-front inv-item-swipe">${inner}</article>
+  </div>`;
+}
+
 function itemsMarkup() {
   let items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
   const { placeId, containerId } = parseLocationFilter(inventoryBrowse.filter);
@@ -4529,21 +4581,9 @@ function itemsMarkup() {
     items = itemsInPlace(inventory, placeId, containerId);
   }
   if (!items.length) {
-    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above to say where you’ve put something.", "inv-focus-quick", "Focus update box")}</section>`;
+    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Tap Add item or say what you put where.", "inv-add", "Add item")}</section>`;
   }
-  return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${items.map((item) => lineRow({
-    edit: "inv-edit",
-    id: item.id,
-    title: item.name,
-    detail: [
-      item.location || "No place yet",
-      item.count != null ? `${item.count} here` : "",
-      whenLabel(item.updatedAt),
-    ].filter(Boolean).join(" · "),
-    amount: stockPill(item.stock),
-    removeAction: "remove-inv-item",
-    removeLabel: "Delete",
-  })).join("")}</section>`;
+  return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block inv-item-list">${items.map((item) => inventoryItemRow(item)).join("")}</section>`;
 }
 
 function shoppingMarkup(toBuy) {
@@ -5149,7 +5189,7 @@ function saveInventoryQuickConfirm(event) {
   if (inventoryInlineUpdate.phase !== "confirm" || !inventoryInlineUpdate.proposal) return;
   snapshotInventoryForm();
   const p = inventoryInlineUpdate.proposal;
-  if (!p.name.trim()) return showFormError("Give the item a name.");
+  if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
   applyProposalLocationPick(inventory, p);
   const learnAlias = p.heardItemName && normaliseItemKey(p.heardItemName) !== normaliseItemKey(p.name) ? p.heardItemName : "";
   const rows = p.aiProposals?.length > 1 ? p.aiProposals : [p];
@@ -5200,7 +5240,7 @@ function saveInventoryUpdate(event) {
   }
   snapshotInventoryForm();
   const p = modal.proposal;
-  if (!p.name.trim()) return showFormError("Give the item a name.");
+  if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
   applyProposalLocationPick(inventory, p);
   let existing = p.itemId ? inventoryItem(p.itemId) : null;
   if (!existing && !p.forceNew) {
@@ -5246,7 +5286,7 @@ function saveInventoryItem(event) {
   if (modal?.kind !== "inv-item") return;
   snapshotInventoryForm();
   const p = modal.proposal;
-  if (!p.name.trim()) return showFormError("Give the item a name.");
+  if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
   const data = new FormData(event.target);
   const loc = manualLocationChangeFromForm(data, p.itemId ? inventoryItem(p.itemId) : null);
   saveInventoryChange({

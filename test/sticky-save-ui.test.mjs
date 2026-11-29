@@ -62,8 +62,8 @@ test("WebKit 390px: sticky save bar keeps last field above button", async (t) =>
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.click('[data-action="local-workbook"]');
   await page.goto(`http://127.0.0.1:${port}/#/inventory`);
-  await page.waitForSelector(".inv-rooms-entry", { timeout: 15000 });
-  await page.locator(".inv-rooms-entry").click();
+  await page.goto(`http://127.0.0.1:${port}/#/more`);
+  await page.locator('[data-action="inv-locations-manage"]').first().click();
   await page.waitForSelector(".sheet-save-bar", { timeout: 8000 });
   const lastTap = page.locator(".inv-loc-tap").last();
   await lastTap.scrollIntoViewIfNeeded();
