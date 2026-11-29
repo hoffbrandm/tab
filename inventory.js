@@ -64,8 +64,14 @@ export function emptyInventory() {
 
 export {
   applyProposalLocationPick,
+  countContainersForPlace,
+  countItemsForContainer,
+  countItemsForPlace,
   dedupeInventoryLocations,
+  deleteContainer,
+  deletePlace,
   distinctPlaces,
+  ensureContainer,
   ensurePlace,
   findContainer,
   findPlace,
@@ -76,6 +82,8 @@ export {
   locationFilterOptions,
   moveContainerToPlace,
   parseLegacyLocationParts,
+  renameContainerRecord,
+  renamePlace,
   resolveLocationOnProposal,
   resolveLocationText,
   syncItemLocationFields,

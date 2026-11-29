@@ -114,9 +114,15 @@ import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./s
 import {
   applyProposalLocationPick,
   applyUpdate,
-  ensurePlace,
+  countContainersForPlace,
+  countItemsForContainer,
+  countItemsForPlace,
   consolidateInventory,
   dedupeInventoryLocations,
+  deleteContainer,
+  deletePlace,
+  ensurePlace,
+  ensureContainer,
   emptyInventory,
   parseInventory,
   applyPickId,
@@ -131,7 +137,10 @@ import {
   listPlaceNames,
   locationFilterOptions,
   moveContainerToPlace,
+  renameContainerRecord,
+  renamePlace,
   resolveLocationOnProposal,
+  syncItemLocationFields,
   mergeInventories,
   mergeTwoItems,
   nearDuplicatePairs,
@@ -141,7 +150,6 @@ import {
   searchItems,
   shoppingList,
   splitSearchResults,
-  syncItemLocationFields,
   STOCK_LABELS,
   STOCK_LEVELS,
   suggestItemNames,
@@ -1756,7 +1764,10 @@ function modalMarkup() {
     "inv-update": inventoryUpdateForm,
     "inv-item": inventoryItemForm,
     "inv-container": inventoryContainerForm,
+    "inv-container-delete": inventoryContainerDeleteForm,
     "inv-locations": inventoryLocationsForm,
+    "inv-place": inventoryPlaceForm,
+    "inv-place-delete": inventoryPlaceDeleteForm,
     "inv-ai-settings": inventoryAiSettingsForm,
   };
   return kinds[modal.kind] ? kinds[modal.kind]() : "";
@@ -3040,6 +3051,9 @@ document.addEventListener("submit", (event) => {
     "inv-quick-confirm-form": saveInventoryQuickConfirm,
     "inv-item-form": saveInventoryItem,
     "inv-container-form": saveInventoryContainer,
+    "inv-container-delete-form": saveInventoryContainerDelete,
+    "inv-place-form": saveInventoryPlace,
+    "inv-place-delete-form": saveInventoryPlaceDelete,
     "inv-ai-settings-form": saveInventoryAiSettings,
     "inv-search-form": (submitted) => {
       submitted.preventDefault();
@@ -4257,6 +4271,7 @@ function inventoryScreen() {
   } else {
     body = `
       ${inventoryQuickUpdateSection()}
+      <button class="primary wide inv-rooms-entry" type="button" data-action="inv-locations-manage">Rooms &amp; boxes</button>
       <button class="inv-settings-link" type="button" data-action="inv-ai-settings">Smart understanding</button>
       <div class="inv-actions inv-actions--solo">
         <button class="secondary wide" type="button" data-action="inv-add">Add by hand</button>
@@ -4366,7 +4381,6 @@ function inventoryBrowseMarkup() {
         </optgroup>` : ""}
       </select>
     </label>
-    <button type="button" class="text-button" data-action="inv-locations-manage">Rooms & boxes</button>
   </div>`;
 }
 
@@ -4375,25 +4389,134 @@ function openInventoryLocations() {
   renderModal();
 }
 
+function inventoryCountLabel(n, singular, plural) {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
+function filterInventoryToPlace(placeId) {
+  inventoryBrowse.filter = `place:${placeId}`;
+  inventoryView = "items";
+  inventorySearch = { text: "", found: null };
+  modal = null;
+  render();
+}
+
+function filterInventoryToContainer(containerId) {
+  inventoryBrowse.filter = `container:${containerId}`;
+  inventoryView = "items";
+  inventorySearch = { text: "", found: null };
+  modal = null;
+  render();
+}
+
+function openInventoryPlace(placeId = null) {
+  modal = { kind: "inv-place", placeId: placeId || null };
+  renderModal();
+}
+
+function openDeletePlace(placeId) {
+  modal = { kind: "inv-place-delete", placeId };
+  renderModal();
+}
+
+function openDeleteContainerConfirm(containerId) {
+  modal = { kind: "inv-container-delete", containerId };
+  renderModal();
+}
+
+function openAddContainer(placeId = "") {
+  modal = { kind: "inv-container", containerId: null, defaultPlaceId: placeId };
+  renderModal();
+}
+
 function inventoryLocationsForm() {
   const places = distinctPlaces(inventory);
   const containers = inventory.containers || [];
   const loose = containers.filter((c) => !c.placeId);
+  const boxRow = (c) => {
+    const n = countItemsForContainer(inventory, c.id);
+    return `<li class="inv-loc-box-row">
+      <button type="button" class="inv-loc-tap" data-action="inv-show-container" data-id="${esc(c.id)}">
+        <strong>${esc(c.name)}</strong>
+        <span class="helper">${inventoryCountLabel(n, "item", "items")}</span>
+      </button>
+      <div class="inv-loc-actions">
+        <button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(c.id)}">Rename</button>
+        <button type="button" class="text-button" data-action="inv-delete-container" data-id="${esc(c.id)}">Delete</button>
+      </div>
+    </li>`;
+  };
   return `<form id="inv-locations-form">${modalHead("Rooms & boxes")}
-    <p class="helper">Rooms are primary; boxes sit inside a room. Tap a box to move or rename it.</p>
+    <p class="helper">Tap a room or box to see its items. Rename, move, or delete — items are never dropped without your say-so.</p>
+    <button type="button" class="secondary wide" data-action="inv-add-place">Add room</button>
+    <button type="button" class="text-button" data-action="inv-merge-locations">Merge duplicate rooms &amp; boxes</button>
     ${places.map((place) => {
       const kids = containers.filter((c) => c.placeId === place.id).sort((a, b) => a.name.localeCompare(b.name));
+      const itemN = countItemsForPlace(inventory, place.id);
       return `<section class="inv-loc-room">
-        <h3>${esc(place.name)}</h3>
-        ${kids.length ? `<ul class="inv-loc-boxes">
-          ${kids.map((c) => `<li><button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(c.id)}">${esc(c.name)}</button></li>`).join("")}
-        </ul>` : `<p class="helper">No boxes listed here yet.</p>`}
+        <div class="inv-loc-room-head">
+          <button type="button" class="inv-loc-tap" data-action="inv-show-place" data-id="${esc(place.id)}">
+            <strong>${esc(place.name)}</strong>
+            <span class="helper">${inventoryCountLabel(itemN, "item", "items")} · ${inventoryCountLabel(kids.length, "box", "boxes")}</span>
+          </button>
+          <div class="inv-loc-actions">
+            <button type="button" class="text-button" data-action="inv-edit-place" data-id="${esc(place.id)}">Rename</button>
+            <button type="button" class="text-button" data-action="inv-delete-place" data-id="${esc(place.id)}">Delete</button>
+            <button type="button" class="text-button" data-action="inv-add-container" data-extra="${esc(place.id)}">Add box</button>
+          </div>
+        </div>
+        ${kids.length ? `<ul class="inv-loc-boxes">${kids.map(boxRow).join("")}</ul>` : `<p class="helper">No boxes in this room yet.</p>`}
       </section>`;
     }).join("")}
-    ${loose.length ? `<section class="inv-loc-room"><h3>No room yet</h3><ul class="inv-loc-boxes">
-      ${loose.map((c) => `<li><button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(c.id)}">${esc(c.name)}</button></li>`).join("")}
-    </ul></section>` : ""}
+    ${loose.length ? `<section class="inv-loc-room">
+      <h3 class="inv-loc-sub">No room yet</h3>
+      <ul class="inv-loc-boxes">${loose.map(boxRow).join("")}</ul>
+    </section>` : ""}
     <button class="primary wide" type="button" data-action="modal-close">Done</button>
+  </form>`;
+}
+
+function inventoryPlaceForm() {
+  const place = modal.placeId ? findPlace(inventory, modal.placeId) : null;
+  return `<form id="inv-place-form">${modalHead(place ? "Rename room" : "Add room")}
+    <label>Name<input name="name" required maxlength="80" value="${esc(place?.name || "")}" autocomplete="off" autocapitalize="words" /></label>
+    <p class="form-error" id="form-error"></p>
+    <button class="primary wide" type="submit">${place ? "Save" : "Add room"}</button>
+  </form>`;
+}
+
+function inventoryPlaceDeleteForm() {
+  const place = findPlace(inventory, modal.placeId);
+  if (!place) return "";
+  const others = distinctPlaces(inventory).filter((row) => row.id !== place.id);
+  const items = countItemsForPlace(inventory, place.id);
+  const boxes = countContainersForPlace(inventory, place.id);
+  return `<form id="inv-place-delete-form" class="delete-confirm">${modalHead(`Delete ${place.name}?`)}
+    <p>${inventoryCountLabel(items, "item", "items")} and ${inventoryCountLabel(boxes, "box", "boxes")} here will move. Choose where they go, or leave boxes unplaced.</p>
+    <label>Move to
+      <select name="moveTo">
+        <option value="">Leave boxes unplaced · loose items have no room</option>
+        ${others.map((row) => `<option value="${esc(row.id)}">${esc(row.name)}</option>`).join("")}
+      </select>
+    </label>
+    <div class="confirm-actions">
+      <button type="button" class="secondary" data-action="inv-locations-manage">Keep room</button>
+      <button type="submit" class="danger">Delete room</button>
+    </div>
+  </form>`;
+}
+
+function inventoryContainerDeleteForm() {
+  const c = findContainer(inventory, modal.containerId);
+  if (!c) return "";
+  const n = countItemsForContainer(inventory, c.id);
+  const room = c.placeId ? findPlace(inventory, c.placeId)?.name : "no room";
+  return `<form id="inv-container-delete-form" class="delete-confirm">${modalHead(`Delete ${c.name}?`)}
+    <p>${inventoryCountLabel(n, "item", "items")} will stay in <strong>${esc(room)}</strong> without this box.</p>
+    <div class="confirm-actions">
+      <button type="button" class="secondary" data-action="inv-locations-manage">Keep box</button>
+      <button type="submit" class="danger">Delete box</button>
+    </div>
   </form>`;
 }
 
@@ -4859,19 +4982,77 @@ function inventoryItemForm() {
 }
 
 function inventoryContainerForm() {
-  const c = findContainer(inventory, modal.containerId);
-  if (!c) return "";
+  const c = modal.containerId ? findContainer(inventory, modal.containerId) : null;
+  const draft = c || { name: "", placeId: modal.defaultPlaceId || "" };
   const places = distinctPlaces(inventory);
-  return `<form id="inv-container-form">${modalHead("Box")}
-    <label>Name<input name="name" required maxlength="80" value="${esc(c.name)}" autocomplete="off" /></label>
+  const isNew = !c;
+  return `<form id="inv-container-form">${modalHead(isNew ? "Add box" : "Box")}
+    <label>Name<input name="name" required maxlength="80" value="${esc(draft.name)}" autocomplete="off" /></label>
     <label>Room<select name="placeId">
       <option value="">Not set yet</option>
-      ${places.map((place) => `<option value="${esc(place.id)}"${c.placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
+      ${places.map((place) => `<option value="${esc(place.id)}"${draft.placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
     </select></label>
-    ${c.legacyLocation ? `<p class="helper">Original wording: ${esc(c.legacyLocation)}</p>` : ""}
+    ${c?.legacyLocation ? `<p class="helper">Original wording: ${esc(c.legacyLocation)}</p>` : ""}
     <p class="form-error" id="form-error"></p>
-    <button class="primary wide" type="submit">Save</button>
+    <button class="primary wide" type="submit">${isNew ? "Add box" : "Save"}</button>
+    ${c ? `<button type="button" class="danger-link" data-action="inv-delete-container" data-id="${esc(c.id)}">Delete box</button>` : ""}
   </form>`;
+}
+
+function saveInventoryPlace(event) {
+  event.preventDefault();
+  if (modal?.kind !== "inv-place") return;
+  const name = String(new FormData(event.target).get("name") || "").trim();
+  if (!name) return showFormError("Give the room a name.");
+  const editing = modal.placeId;
+  const ok = changeInventory(() => {
+    const at = new Date().toISOString();
+    if (editing) renamePlace(inventory, editing, name, at);
+    else ensurePlace(inventory, name, at);
+    dedupeInventoryLocations(inventory);
+  });
+  if (!ok) return;
+  modal = { kind: "inv-locations" };
+  renderModal();
+  showToast(editing ? "Room saved" : "Room added");
+  inventoryQueue.schedule();
+}
+
+function saveInventoryPlaceDelete(event) {
+  event.preventDefault();
+  if (modal?.kind !== "inv-place-delete") return;
+  const placeId = modal.placeId;
+  const moveTo = String(new FormData(event.target).get("moveTo") || "") || null;
+  const label = findPlace(inventory, placeId)?.name || "Room";
+  let ok = false;
+  changeInventory(() => {
+    const result = deletePlace(inventory, placeId, { moveToPlaceId: moveTo });
+    ok = result.ok;
+    if (ok) dedupeInventoryLocations(inventory);
+  });
+  if (!ok) return showFormError("Could not delete that room.");
+  modal = { kind: "inv-locations" };
+  renderModal();
+  showToast(`Deleted ${label}`);
+  inventoryQueue.schedule();
+}
+
+function saveInventoryContainerDelete(event) {
+  event.preventDefault();
+  if (modal?.kind !== "inv-container-delete") return;
+  const containerId = modal.containerId;
+  const label = findContainer(inventory, containerId)?.name || "Box";
+  let ok = false;
+  changeInventory(() => {
+    const result = deleteContainer(inventory, containerId);
+    ok = result.ok;
+    if (ok) dedupeInventoryLocations(inventory);
+  });
+  if (!ok) return showFormError("Could not delete that box.");
+  modal = { kind: "inv-locations" };
+  renderModal();
+  showToast(`Deleted ${label}`);
+  inventoryQueue.schedule();
 }
 
 function saveInventoryContainer(event) {
@@ -4880,22 +5061,29 @@ function saveInventoryContainer(event) {
   const data = new FormData(event.target);
   const name = String(data.get("name") || "").trim();
   const placeId = String(data.get("placeId") || "");
-  const c = findContainer(inventory, modal.containerId);
-  if (!c || !name) return showFormError("Give the container a name.");
+  if (!name) return showFormError("Give the box a name.");
+  const isNew = !modal.containerId;
+  const c = isNew ? null : findContainer(inventory, modal.containerId);
   changeInventory(() => {
-    c.name = name.slice(0, 80);
-    c.updatedAt = new Date().toISOString();
-    if (placeId) moveContainerToPlace(inventory, c.id, placeId);
-    else {
-      c.placeId = null;
-      c.needsPlace = true;
+    const at = new Date().toISOString();
+    if (isNew) {
+      ensureContainer(inventory, { name, placeId: placeId || null, needsPlace: !placeId }, at);
+    } else if (c) {
+      renameContainerRecord(inventory, c.id, name, at);
+      if (placeId) moveContainerToPlace(inventory, c.id, placeId);
+      else {
+        c.placeId = null;
+        c.needsPlace = true;
+        c.updatedAt = at;
+      }
     }
     syncItemLocationFields(inventory);
     dedupeInventoryLocations(inventory);
   });
-  modal = null;
-  render();
-  showToast(`Updated ${name}`);
+  modal = { kind: "inv-locations" };
+  renderModal();
+  showToast(isNew ? `Added ${name}` : `Updated ${name}`);
+  inventoryQueue.schedule();
 }
 
 function openInventoryContainer(containerId) {
@@ -5207,6 +5395,46 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-locations-manage") {
     event.preventDefault();
     openInventoryLocations();
+  }
+  if (action === "inv-add-place") {
+    event.preventDefault();
+    openInventoryPlace();
+  }
+  if (action === "inv-edit-place" && id) {
+    event.preventDefault();
+    openInventoryPlace(id);
+  }
+  if (action === "inv-delete-place" && id) {
+    event.preventDefault();
+    openDeletePlace(id);
+  }
+  if (action === "inv-show-place" && id) {
+    event.preventDefault();
+    filterInventoryToPlace(id);
+  }
+  if (action === "inv-show-container" && id) {
+    event.preventDefault();
+    filterInventoryToContainer(id);
+  }
+  if (action === "inv-add-container") {
+    event.preventDefault();
+    openAddContainer(extra || "");
+  }
+  if (action === "inv-delete-container" && id) {
+    event.preventDefault();
+    openDeleteContainerConfirm(id);
+  }
+  if (action === "inv-merge-locations") {
+    event.preventDefault();
+    let merged = { placesMerged: 0, containersMerged: 0 };
+    changeInventory(() => {
+      merged = dedupeInventoryLocations(inventory);
+    });
+    renderModal({ focus: false });
+    showToast(merged.placesMerged || merged.containersMerged
+      ? `Merged ${merged.placesMerged} rooms, ${merged.containersMerged} boxes`
+      : "No duplicates found");
+    inventoryQueue.schedule();
   }
   if (action === "inv-edit-container" && id) {
     event.preventDefault();

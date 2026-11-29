@@ -649,3 +649,82 @@ export function itemsInPlace(inventory, placeId, containerId) {
     return c?.placeId === placeId;
   });
 }
+
+export function countItemsForPlace(inventory, placeId) {
+  if (!placeId) return 0;
+  return itemsInPlace(inventory, placeId, "").length;
+}
+
+export function countItemsForContainer(inventory, containerId) {
+  if (!containerId) return 0;
+  return itemsInPlace(inventory, "", containerId).length;
+}
+
+export function countContainersForPlace(inventory, placeId) {
+  return (inventory.containers || []).filter((c) => c.placeId === placeId).length;
+}
+
+export function renamePlace(inventory, placeId, name, at) {
+  const place = findPlace(inventory, placeId);
+  if (!place || !name) return false;
+  place.name = formatDisplayName(name).slice(0, 80);
+  place.updatedAt = at;
+  syncItemLocationFields(inventory);
+  return true;
+}
+
+export function renameContainerRecord(inventory, containerId, name, at) {
+  const container = findContainer(inventory, containerId);
+  if (!container || !name) return false;
+  container.name = formatDisplayName(name).slice(0, 80);
+  container.updatedAt = at;
+  syncItemLocationFields(inventory);
+  return true;
+}
+
+/**
+ * Delete a room. Boxes and room-only items move to moveToPlaceId, or become unplaced when absent.
+ */
+export function deletePlace(inventory, placeId, { moveToPlaceId = null, now = new Date() } = {}) {
+  const place = findPlace(inventory, placeId);
+  if (!place) return { ok: false };
+  if (moveToPlaceId === placeId) return { ok: false };
+  const at = now.toISOString();
+  for (const container of inventory.containers || []) {
+    if (container.placeId !== placeId) continue;
+    if (moveToPlaceId) moveContainerToPlace(inventory, container.id, moveToPlaceId, { now });
+    else {
+      container.placeId = null;
+      container.needsPlace = true;
+      container.updatedAt = at;
+    }
+  }
+  for (const item of inventory.items || []) {
+    if (item.placeId !== placeId || item.containerId) continue;
+    if (moveToPlaceId) item.placeId = moveToPlaceId;
+    else item.placeId = null;
+    item.updatedAt = at;
+    item.location = formatItemLocation(inventory, item);
+  }
+  inventory.places = (inventory.places || []).filter((row) => row.id !== placeId);
+  syncItemLocationFields(inventory);
+  return { ok: true };
+}
+
+/** Delete a box; items keep the box's room (placeId), not the box. */
+export function deleteContainer(inventory, containerId, { now = new Date() } = {}) {
+  const container = findContainer(inventory, containerId);
+  if (!container) return { ok: false };
+  const at = now.toISOString();
+  const roomId = container.placeId || null;
+  for (const item of inventory.items || []) {
+    if (item.containerId !== containerId) continue;
+    item.containerId = null;
+    item.placeId = roomId;
+    item.updatedAt = at;
+    item.location = formatItemLocation(inventory, item);
+  }
+  inventory.containers = (inventory.containers || []).filter((row) => row.id !== containerId);
+  syncItemLocationFields(inventory);
+  return { ok: true };
+}
