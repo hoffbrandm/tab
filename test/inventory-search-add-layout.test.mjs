@@ -32,9 +32,10 @@ function startStaticServer(dir) {
 }
 
 test("placeholders export Add vs Search copy", () => {
-  assert.match(INV_QUICK_PLACEHOLDER, /^Add:/);
+  assert.match(INV_QUICK_PLACEHOLDER, /^Add: 3 RJ45 plugs, Ethernet box$/);
   assert.match(INV_SEARCH_PLACEHOLDER, /Have we got/i);
   assert.doesNotMatch(INV_QUICK_PLACEHOLDER, /Where are/i);
+  assert.ok(INV_QUICK_PLACEHOLDER.length <= 34);
 });
 
 test("search answers how many / where without using add parser", () => {
@@ -61,6 +62,8 @@ test("inventory screen source separates Search panel before Add panel", () => {
   assert.match(addBody, /inv-add-submit/);
   assert.doesNotMatch(addBody, /Check<\/button>/);
   assert.doesNotMatch(addBody, /inv-quick-send/);
+  assert.doesNotMatch(addBody, /Add manually[\s\S]*·/);
+  assert.match(app, /inv-prefill-add/);
 });
 
 for (const { id, width, height } of [
@@ -99,8 +102,13 @@ for (const { id, width, height } of [
       return (s.compareDocumentPosition(a) & 4) === 4;
     });
     assert.equal(order, true);
+    const manualAdds = await page.locator('[data-action="inv-add"]').count();
+    assert.equal(manualAdds, 1, "single manual-add entry point");
     await page.fill("#inv-search", "RJ45");
-    await page.waitForFunction(() => document.querySelector("#inv-results")?.textContent?.length > 0, { timeout: 8000 }).catch(() => {});
+    await page.waitForSelector('[data-action="inv-prefill-add"]', { timeout: 8000 });
+    await page.locator('[data-action="inv-prefill-add"]').tap();
+    await page.waitForFunction(() => document.querySelector("#inv-quick-said")?.value.includes("RJ45"));
+    assert.equal(await page.evaluate(() => document.body.classList.contains("modal-open")), false);
     await page.screenshot({ path: `/opt/cursor/artifacts/inv-search-add-${id}.png` });
     await browser.close();
     server.close();

@@ -4185,8 +4185,8 @@ function inventoryQuickUpdateSection() {
       ${s.error && s.phase !== "confirm" ? `<p class="form-error">${esc(s.error)}</p>` : ""}
       ${s.phase === "think" ? `<p class="helper inv-progress" role="status">Working out what you said…</p>` : ""}
     </form>
-    <p class="helper inv-manual-add"><button class="text-button" type="button" data-action="inv-add">Add manually with the full form</button>
-    · <button class="text-button inv-settings-inline" type="button" data-action="inv-ai-settings">Smart understanding</button></p>
+    <p class="helper inv-manual-add"><button class="text-button" type="button" data-action="inv-add">Add manually with the full form</button></p>
+    <p class="helper inv-manual-add"><button class="text-button inv-settings-inline" type="button" data-action="inv-ai-settings">Smart understanding</button></p>
   </section>`;
   if (s.phase !== "confirm" || !s.proposal) return top;
   return `${top}${inventoryInlineConfirmMarkup(s)}`;
@@ -4613,7 +4613,7 @@ function itemsMarkup() {
     items = itemsInPlace(inventory, placeId, containerId);
   }
   if (!items.length) {
-    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use Add above or the full form.", "inv-add", "Add manually")}</section>`;
+    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use Add above.", "", "")}</section>`;
   }
   return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block inv-item-list">${items.map((item) => inventoryItemRow(item)).join("")}</section>`;
 }
@@ -4660,7 +4660,7 @@ function inventoryResultsMarkup() {
   const { best, didYouMean } = splitSearchResults(found.results);
   if (!best.length && !didYouMean.length) {
     const name = found.query || inventorySearch.text;
-    return `<div class="inv-results"><p class="helper">Nothing like “${esc(name)}” yet.</p><button class="text-button" type="button" data-action="inv-add" data-extra="${esc(name)}">Add “${esc(name)}”</button></div>`;
+    return `<div class="inv-results"><p class="helper">Nothing like “${esc(name)}” yet.</p><button class="text-button" type="button" data-action="inv-prefill-add" data-extra="${esc(name)}">Add “${esc(name)}”</button></div>`;
   }
   return `<div class="inv-results">
     ${best.length ? `<h3>Found</h3>${best.map(resultCard).join("")}` : ""}
@@ -5433,6 +5433,15 @@ function handleInventoryClick(action, target, event) {
     focusInvQuickInput();
   }
   if (action === "inv-add") { event.preventDefault(); openInventoryItem(null, extra || ""); }
+  if (action === "inv-prefill-add") {
+    event.preventDefault();
+    stopListening();
+    const seed = String(extra || "").trim();
+    resetInlineInventoryUpdate();
+    inventoryInlineUpdate.draftText = seed ? `Add: ${seed}` : "";
+    render();
+    focusInvQuickInput();
+  }
   if (action === "inv-edit") { event.preventDefault(); stopListening(); openInventoryItem(id); }
   if (action === "inv-view") { inventoryView = id === "shop" ? "shop" : "items"; render(); }
   if (action === "inv-reload") loadInventory().then(render);
