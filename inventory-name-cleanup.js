@@ -41,6 +41,36 @@ function parseCountToken(raw) {
   return NUM_WORDS[t] ?? null;
 }
 
+/** Split a leading quantity from an item phrase ("2 RJ45 plugs" → 2, "RJ45 plugs"). */
+export function splitLeadingQuantityFromName(name) {
+  const raw = String(name || "").trim();
+  if (!raw) return { count: null, name: "" };
+  const m = raw.match(new RegExp(`^(${NUM})\\s+`, "i"));
+  if (!m) return { count: null, name: raw };
+  return { count: parseCountToken(m[1]), name: raw.slice(m[0].length).trim() };
+}
+
+/**
+ * Preview/save: same count + name cleanup as stock-take parsing (#64/#66).
+ * Pulls counts from the utterance and strips them from the proposed item title.
+ */
+export function normalizeProposalQuantityAndName(proposal, said = "") {
+  if (!proposal) return proposal;
+  let count = proposal.count ?? null;
+  for (const src of [said, proposal.said, proposal.itemText]) {
+    if (!src) continue;
+    if (count == null) count = extractQuantityCount(src);
+  }
+  let name = proposal.name || proposal.itemText || "";
+  const split = splitLeadingQuantityFromName(name);
+  if (split.count != null && count == null) count = split.count;
+  if (split.name) name = split.name;
+  name = stripQuantityPhrasesFromName(name);
+  if (name) proposal.name = name;
+  if (count != null) proposal.count = count;
+  return proposal;
+}
+
 /** Pull a numeric count from an utterance or polluted name. */
 export function extractQuantityCount(text) {
   const t = normalise(String(text || ""));

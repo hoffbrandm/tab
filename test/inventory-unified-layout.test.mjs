@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { INV_UNIFIED_PLACEHOLDER } from "../inventory-quick-update.js";
+import { UNIFIED_LAYOUT_SEED } from "./inventory-unified-seed.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -41,40 +42,87 @@ test("app uses one inventoryUnifiedSection", () => {
   assert.doesNotMatch(app, /function inventorySearchSection\(\)/);
   assert.doesNotMatch(app, /id="inv-search"/);
   assert.match(app, /inv-preview-save/);
-  assert.match(app, /inv-unified-mic/);
+  assert.match(app, /intent === "add"/);
 });
+
+async function webkitPage(width, height) {
+  const { webkit } = await import("playwright");
+  const browser = await webkit.launch();
+  const context = await browser.newContext({
+    viewport: { width, height },
+    isMobile: true,
+    hasTouch: true,
+  });
+  await context.addInitScript((seed) => {
+    sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
+  }, UNIFIED_LAYOUT_SEED);
+  const page = await context.newPage();
+  return { browser, page };
+}
+
+const SNAPSHOT_PHRASES = [
+  {
+    slug: "rj45-box",
+    text: "put 2 RJ45 plugs in the ethernet box",
+    assertPreview: async (page) => {
+      await page.waitForSelector(".inv-add-preview", { timeout: 8000 });
+      const item = await page.locator(".inv-add-preview-fields dd").first().textContent();
+      const count = await page.locator(".inv-add-preview-fields div:nth-child(2) dd").textContent();
+      const room = await page.locator(".inv-add-preview-fields div:nth-child(3) dd").textContent();
+      const box = await page.locator(".inv-add-preview-fields div:nth-child(4) dd").textContent();
+      assert.match(item || "", /RJ45 plug/i);
+      assert.equal(count?.trim(), "2");
+      assert.match(room || "", /Walk-in/i);
+      assert.match(box || "", /Ethernet box/i);
+      const emptySearch = await page.locator('#inv-results .helper:has-text("Nothing like")').count();
+      assert.equal(emptySearch, 0);
+    },
+  },
+  {
+    slug: "walk-in",
+    text: "put 2 RJ45 plugs in the ethernet box in the walk-in",
+    assertPreview: async (page) => {
+      await page.waitForSelector(".inv-add-preview", { timeout: 8000 });
+      const room = await page.locator(".inv-add-preview-fields div:nth-child(3) dd").textContent();
+      assert.match(room || "", /Walk-in/i);
+    },
+  },
+];
 
 for (const { id, width, height } of [
   { id: "390x844", width: 390, height: 844 },
   { id: "420x912", width: 420, height: 912 },
 ]) {
-  test(`WebKit ${id}: one box, search + add preview`, async (t) => {
-    let webkit;
+  test(`WebKit ${id}: seeded workbook captures`, async (t) => {
     try {
-      ({ webkit } = await import("playwright"));
+      await import("playwright");
     } catch {
       t.skip("playwright not installed");
       return;
     }
     const server = await startStaticServer(join(root, "_site"), 0);
     const port = server.address().port;
-    const browser = await webkit.launch();
-    const page = await (await browser.newContext({
-      viewport: { width, height },
-      isMobile: true,
-      hasTouch: true,
-    })).newPage();
+    const { browser, page } = await webkitPage(width, height);
+    await page.goto(`http://127.0.0.1:${port}/`);
+    const local = page.getByRole("button", { name: /local workbook/i });
+    if (await local.isVisible().catch(() => false)) await local.click();
     await page.goto(`http://127.0.0.1:${port}/#/inventory`);
-    const localBtn = page.getByRole("button", { name: /local workbook/i });
-    if (await localBtn.isVisible().catch(() => false)) await localBtn.click();
     await page.waitForSelector("#inv-quick-said", { timeout: 15000 });
     const manualAdds = await page.locator('[data-action="inv-add"]').count();
     assert.equal(manualAdds, 1);
-  await page.fill("#inv-quick-said", "where are the hooks");
-  await page.waitForSelector("#inv-results .inv-result, #inv-results .helper", { timeout: 8000 });
-  await page.fill("#inv-quick-said", "put 2 RJ45 plugs in the ethernet box");
-  await page.waitForSelector(".inv-add-preview", { timeout: 8000 });
-  await page.screenshot({ path: `/opt/cursor/artifacts/inv-unified-${id}.png` });
+
+    for (const shot of SNAPSHOT_PHRASES) {
+      await page.fill("#inv-quick-said", shot.text);
+      await page.waitForTimeout(400);
+      await shot.assertPreview(page);
+      if (shot.slug === "rj45-box") {
+        await page.screenshot({ path: `/opt/cursor/artifacts/inv-unified-${id}.png` });
+      }
+      if (shot.slug === "walk-in" && id === "390x844") {
+        await page.screenshot({ path: `/opt/cursor/artifacts/inv-unified-walkin-${id}.png` });
+      }
+    }
+
     await browser.close();
     server.close();
   });

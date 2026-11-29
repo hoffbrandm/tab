@@ -6,6 +6,8 @@
 import { emptyInventory, understandSearch, understandUpdate } from "./inventory.js";
 import { finalizeInventoryProposal } from "./inventory-match.js";
 import { findContainer, findPlace, resolveLocationOnProposal } from "./inventory-places.js";
+import { normalizeProposalQuantityAndName } from "./inventory-name-cleanup.js";
+import { formatDisplayName, singular, tokens } from "./inventory-text.js";
 
 const ADD_SIGNAL =
   /\b(?:put|placed|moved|stashed|stored|added|i(?:'ve| have) (?:got|put)|we(?:'ve| have) (?:got|put)|got \d+|have \d+)\b/i;
@@ -50,7 +52,26 @@ export function classifyInventoryIntent(text, inventory = emptyInventory()) {
   return "search";
 }
 
-function boxLabel(inventory, proposal) {
+/** Room line for the add preview — never invent "New room" without spoken place text. */
+export function previewRoomForProposal(inventory, proposal) {
+  if (proposal.placeId) {
+    return findPlace(inventory, proposal.placeId)?.name || proposal.placeText || "not set";
+  }
+  if (proposal.containerId) {
+    const container = findContainer(inventory, proposal.containerId);
+    if (container?.placeId) {
+      return findPlace(inventory, container.placeId)?.name || "not set";
+    }
+  }
+  const spokenPlace = String(proposal.placeText || "").trim();
+  if (spokenPlace && (proposal.showPlacePicker || proposal.needsPlace)) {
+    if (proposal.pickPlaceId === "new" || !proposal.placeId) return `New room: ${spokenPlace}`;
+    return spokenPlace;
+  }
+  return "not set";
+}
+
+export function previewBoxForProposal(inventory, proposal) {
   if (proposal.containerId) {
     const c = findContainer(inventory, proposal.containerId);
     return c?.name || proposal.containerText || "—";
@@ -60,15 +81,14 @@ function boxLabel(inventory, proposal) {
   return proposal.containerText || "—";
 }
 
-function roomLabel(inventory, proposal) {
-  if (proposal.placeId) {
-    const p = findPlace(inventory, proposal.placeId);
-    return p?.name || proposal.placeText || "—";
-  }
-  if (proposal.needsPlace || proposal.pickPlaceId === "new") {
-    return proposal.placeText ? `New room: ${proposal.placeText}` : "New room";
-  }
-  return proposal.placeText || "—";
+export function displayItemTitle(proposal) {
+  const raw = proposal.name || proposal.itemText || "";
+  if (!raw) return "";
+  const bits = tokens(raw);
+  if (!bits.length) return formatDisplayName(raw);
+  const last = bits[bits.length - 1];
+  bits[bits.length - 1] = singular(last);
+  return formatDisplayName(bits.join(" "));
 }
 
 /** Rules-only add preview for the unified box (no save). */
@@ -76,6 +96,13 @@ export function buildRulesAddProposal(text, inventory = emptyInventory(), { last
   const proposal = understandUpdate(text, inventory, { lastItemId });
   finalizeInventoryProposal(proposal, inventory);
   resolveLocationOnProposal(inventory, proposal);
+  polishRulesProposal(proposal, text);
+  return proposal;
+}
+
+export function polishRulesProposal(proposal, text) {
+  normalizeProposalQuantityAndName(proposal, text);
+  proposal.name = displayItemTitle(proposal);
   return proposal;
 }
 
@@ -89,8 +116,8 @@ export function describeInventoryUtterance(text, inventory = emptyInventory(), {
     searchQuery: search.query || search.place || "",
     item: proposal.name || proposal.itemText || "",
     count: proposal.count ?? null,
-    room: roomLabel(inventory, proposal),
-    box: boxLabel(inventory, proposal),
+    room: previewRoomForProposal(inventory, proposal),
+    box: previewBoxForProposal(inventory, proposal),
     stock: proposal.stock,
   };
 }

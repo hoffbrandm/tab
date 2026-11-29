@@ -171,7 +171,13 @@ import {
 } from "./inventory-ai-settings.js";
 import { testInventoryAiKey, understandSearchSmart, understandUpdateSmart } from "./inventory-ai.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
-import { classifyInventoryIntent, buildRulesAddProposal } from "./inventory-intent.js";
+import {
+  buildRulesAddProposal,
+  classifyInventoryIntent,
+  polishRulesProposal,
+  previewBoxForProposal,
+  previewRoomForProposal,
+} from "./inventory-intent.js";
 import { emptyQuickUpdateState, INV_UNIFIED_PLACEHOLDER } from "./inventory-quick-update.js";
 
 const LOCAL_KEY = "tab.personal.v1";
@@ -4148,25 +4154,6 @@ function focusInvQuickInput() {
   requestAnimationFrame(() => document.querySelector("#inv-quick-said")?.focus());
 }
 
-function previewRoomLabel(p) {
-  if (p.placeId) {
-    const place = findPlace(inventory, p.placeId);
-    return place?.name || p.placeText || "—";
-  }
-  if (p.needsPlace || p.pickPlaceId === "new") return p.placeText ? `New room: ${p.placeText}` : "New room";
-  return p.placeText || "—";
-}
-
-function previewBoxLabel(p) {
-  if (p.containerId) {
-    const c = findContainer(inventory, p.containerId);
-    return c?.name || p.containerText || "—";
-  }
-  if (p.pickContainerId === "new" && p.containerText) return `New box: ${p.containerText}`;
-  if (p.containerText && p.showContainerPicker) return `New box: ${p.containerText}`;
-  return p.containerText || "—";
-}
-
 function inventoryAddPreviewMarkup(s) {
   const p = s.proposal;
   if (!p) return "";
@@ -4177,8 +4164,8 @@ function inventoryAddPreviewMarkup(s) {
     <dl class="inv-add-preview-fields">
       <div><dt>Item</dt><dd>${esc(p.name || p.itemText || "—")}</dd></div>
       <div><dt>Count</dt><dd>${esc(countLine)}</dd></div>
-      <div><dt>Room</dt><dd>${esc(previewRoomLabel(p))}</dd></div>
-      <div><dt>Box</dt><dd>${esc(previewBoxLabel(p))}</dd></div>
+      <div><dt>Room</dt><dd>${esc(previewRoomForProposal(inventory, p))}</dd></div>
+      <div><dt>Box</dt><dd>${esc(previewBoxForProposal(inventory, p))}</dd></div>
     </dl>
     <div class="inv-add-preview-actions">
       <button type="button" class="primary wide" data-action="inv-preview-save" ${s.phase === "think" ? "disabled" : ""}>Save</button>
@@ -4671,6 +4658,7 @@ function resultCard(row) {
 
 function inventoryResultsMarkup() {
   const found = inventorySearch.found;
+  const intent = inventoryInlineUpdate.intentMode;
   if (!inventorySearch.text.trim() || !found) return "";
   if (found.mode === "place") {
     if (!found.results.length) return `<div class="inv-results"><p class="helper">Nothing listed in ${esc(found.place)}.</p></div>`;
@@ -4678,6 +4666,7 @@ function inventoryResultsMarkup() {
   }
   const { best, didYouMean } = splitSearchResults(found.results);
   if (!best.length && !didYouMean.length) {
+    if (intent === "add") return "";
     const name = found.query || inventorySearch.text;
     return `<div class="inv-results"><p class="helper">Nothing like “${esc(name)}” yet.</p><button class="text-button" type="button" data-action="inv-prefill-add" data-extra="${esc(name)}">Add “${esc(name)}”</button></div>`;
   }
@@ -4898,9 +4887,11 @@ async function commitInventoryProposalFromSmart(said) {
   proposal.aiProposals = smart.proposals || [proposal];
   finalizeInventoryProposal(proposal, inventory);
   resolveLocationOnProposal(inventory, proposal);
+  polishRulesProposal(proposal, text);
   applyProposalLocationPick(inventory, proposal);
   const learnAlias = proposal.heardItemName && normaliseItemKey(proposal.heardItemName) !== normaliseItemKey(proposal.name) ? proposal.heardItemName : "";
   const rows = proposal.aiProposals?.length > 1 ? proposal.aiProposals : [proposal];
+  for (const row of rows) polishRulesProposal(row, text);
   const ok = changeInventory(() => {
     for (const row of rows) {
       const alias = row === proposal ? learnAlias : "";
@@ -4967,6 +4958,7 @@ async function proposeInventoryUpdate(text) {
   proposal.aiProposals = smart.proposals || [proposal];
   finalizeInventoryProposal(proposal, inventory);
   resolveLocationOnProposal(inventory, proposal);
+  polishRulesProposal(proposal, said);
   inventoryInlineUpdate = {
     ...inventoryInlineUpdate,
     phase: "confirm",
