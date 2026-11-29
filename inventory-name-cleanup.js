@@ -54,6 +54,8 @@ export function extractQuantityCount(text) {
   if (mWe) return parseCountToken(mWe[1]);
   const m4 = t.match(new RegExp(`\\b(${NUM})\\s+of\\s+(?:them|those|these|'em|it)\\b`));
   if (m4) return parseCountToken(m4[1]);
+  const mOne = t.match(/\bone of them\b/);
+  if (mOne) return 1;
   return null;
 }
 

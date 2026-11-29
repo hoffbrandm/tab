@@ -76,12 +76,21 @@ function formatWordCase(bare, index) {
   return bare.toLowerCase();
 }
 
+function isCatEthernetVersion(word) {
+  return /^\d+[a-z]?$/i.test(String(word || "").replace(/^'+|'+$/g, ""));
+}
+
 /** Title-style name that keeps acronyms such as 3D, AA, USB, RJ45, Cat 5. */
 export function formatDisplayName(text) {
   const raw = String(text || "").replace(/\s+/g, " ").trim();
   if (!raw) return "";
-  return raw.split(" ").map((word, index) => {
+  const words = raw.split(" ");
+  return words.map((word, index) => {
     const bare = word.replace(/^'+|'+$/g, "");
+    const prevBare = index > 0 ? words[index - 1].replace(/^'+|'+$/g, "") : "";
+    const nextBare = index + 1 < words.length ? words[index + 1].replace(/^'+|'+$/g, "") : "";
+    if (/^cat$/i.test(bare) && isCatEthernetVersion(nextBare)) return "Cat";
+    if (isCatEthernetVersion(bare) && /^cat$/i.test(prevBare)) return bare.toLowerCase();
     return formatWordCase(bare, index);
   }).join(" ");
 }

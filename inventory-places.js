@@ -32,6 +32,7 @@ function looksLikePlace(text) {
 
 function looksLikeContainer(text) {
   const n = normalise(text);
+  if (/^(?:one|two|three|four|five|six|seven|eight|nine|ten|a couple|a few)\s+of\s+(?:them|those|these|it)\b/.test(n)) return false;
   return CONTAINER_WORDS.test(n) || /\b(?:drawer|toolbox)\b/.test(n);
 }
 
