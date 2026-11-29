@@ -1,7 +1,10 @@
 /** Inline inventory update UI state (top-of-screen box + confirm panel). */
 
 export const INV_QUICK_PLACEHOLDER =
-  "e.g. out of filament, in the office";
+  "Add: 3 RJ45 plugs in the Ethernet box";
+
+export const INV_SEARCH_PLACEHOLDER =
+  "Have we got… / Where are… / How many…";
 
 export function emptyQuickUpdateState() {
   return { phase: "idle", text: "", draftText: "", error: "", proposal: null };

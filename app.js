@@ -171,7 +171,7 @@ import {
 } from "./inventory-ai-settings.js";
 import { testInventoryAiKey, understandSearchSmart, understandUpdateSmart } from "./inventory-ai.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
-import { emptyQuickUpdateState, INV_QUICK_PLACEHOLDER } from "./inventory-quick-update.js";
+import { emptyQuickUpdateState, INV_QUICK_PLACEHOLDER, INV_SEARCH_PLACEHOLDER } from "./inventory-quick-update.js";
 
 const LOCAL_KEY = "tab.personal.v1";
 const INV_BROWSER_MIC_KEY = "tab.inventory.browserMic";
@@ -4153,22 +4153,41 @@ function focusInvQuickInput() {
   requestAnimationFrame(() => document.querySelector("#inv-quick-said")?.focus());
 }
 
+function inventorySearchSection() {
+  return `<section class="inv-panel inv-search-panel" aria-labelledby="inv-search-label">
+    <h2 class="inv-panel-title" id="inv-search-label">Search</h2>
+    <p class="helper inv-panel-hint">Do we have it, where it is, how many — results update as you type.</p>
+    <form class="inv-search" id="inv-search-form" role="search">
+      <div class="inv-search-row">
+        <input id="inv-search" type="search" name="q" placeholder="${esc(INV_SEARCH_PLACEHOLDER)}" value="${esc(inventorySearch.text)}" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-labelledby="inv-search-label" />
+        ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${searchListening ? " listening" : ""}" data-action="inv-search-mic" aria-label="${searchListening ? "Stop listening" : "Search by voice (experimental)"}">${MIC_ICON}</button>` : ""}
+      </div>
+    </form>
+    <div id="inv-results" aria-live="polite">${inventoryResultsMarkup()}</div>
+  </section>`;
+}
+
 function inventoryQuickUpdateSection() {
   const s = inventoryInlineUpdate;
-  const top = `
+  const top = `<section class="inv-panel inv-add-panel" aria-labelledby="inv-add-label">
+    <h2 class="inv-panel-title" id="inv-add-label">Add</h2>
+    <p class="helper inv-panel-hint">Type or dictate what you are adding — Tab works out item, room, and stock.</p>
     <form class="inv-quick-update" id="inv-quick-update-form">
-      <label class="visually-hidden" for="inv-quick-said">What changed</label>
       <div class="inv-quick-update-row">
         <input id="inv-quick-said" name="said" type="text" maxlength="600" autocomplete="off" autocapitalize="sentences"
-          enterkeyhint="done" placeholder="${esc(INV_QUICK_PLACEHOLDER)}" value="${esc(s.draftText)}"
-          ${s.phase === "think" ? "disabled" : ""} />
-        <button type="submit" class="primary inv-quick-send" ${s.phase === "think" ? "disabled" : ""}>
-          ${s.phase === "think" ? "…" : "Check"}
+          enterkeyhint="go" placeholder="${esc(INV_QUICK_PLACEHOLDER)}" value="${esc(s.draftText)}"
+          aria-labelledby="inv-add-label" ${s.phase === "think" ? "disabled" : ""} />
+        ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${addListening ? " listening" : ""}" data-action="inv-add-mic" aria-label="${addListening ? "Stop listening" : "Add by voice (experimental)"}">${MIC_ICON}</button>` : ""}
+        <button type="submit" class="primary inv-add-submit" ${s.phase === "think" ? "disabled" : ""}>
+          ${s.phase === "think" ? "…" : "Add"}
         </button>
       </div>
       ${s.error && s.phase !== "confirm" ? `<p class="form-error">${esc(s.error)}</p>` : ""}
       ${s.phase === "think" ? `<p class="helper inv-progress" role="status">Working out what you said…</p>` : ""}
-    </form>`;
+    </form>
+    <p class="helper inv-manual-add"><button class="text-button" type="button" data-action="inv-add">Add manually with the full form</button>
+    · <button class="text-button inv-settings-inline" type="button" data-action="inv-ai-settings">Smart understanding</button></p>
+  </section>`;
   if (s.phase !== "confirm" || !s.proposal) return top;
   return `${top}${inventoryInlineConfirmMarkup(s)}`;
 }
@@ -4308,7 +4327,7 @@ function inventoryScreen() {
   const toBuy = inventoryReady() ? shoppingList(inventory) : [];
   const count = inventory.items.length;
   const nearDup = inventoryReady() ? nearDuplicatePairs(inventory.items).filter((pair) => !inventoryNearDupDismissed.has(pair.a.id + ":" + pair.b.id)) : [];
-  const help = "Type or dictate in the box at the top (use your keyboard’s mic), tap Check, then confirm. Tab works out the item, the place and Plenty / Low / Run out. Search understands rough names and typos. Low and Run out go on To buy. Everything stays in your private gist as inventory.json only.";
+  const help = "Search is for finding things; Add is for new stock or locations. Low and Run out go on To buy. Everything stays in your private gist as inventory.json only.";
   let body;
   if (inventoryState.name === "loading" || inventoryState.name === "idle") {
     body = `<p class="helper">Opening the inventory…</p>`;
@@ -4316,16 +4335,8 @@ function inventoryScreen() {
     body = `<div class="empty-lines"><p class="form-error">${esc(inventoryState.message)}</p><button class="text-button" type="button" data-action="inv-reload">Try again</button></div>`;
   } else {
     body = `
+      ${inventorySearchSection()}
       ${inventoryQuickUpdateSection()}
-      <div class="inv-actions">
-        <button class="primary wide" type="button" data-action="inv-add">Add item</button>
-        <button class="inv-settings-link text-button" type="button" data-action="inv-ai-settings">Smart understanding</button>
-      </div>
-      <form class="inv-search" id="inv-search-form" role="search">
-        <label class="visually-hidden" for="inv-search">Find something</label>
-        <input id="inv-search" type="search" name="q" placeholder="Where are the…" value="${esc(inventorySearch.text)}" autocomplete="off" autocapitalize="off" enterkeyhint="search" />
-        ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${searchListening ? " listening" : ""}" data-action="inv-search-mic" aria-label="${searchListening ? "Stop listening" : "In-app mic (experimental)"}">${MIC_ICON}</button>` : ""}
-      </form>
       ${nearDup.length ? `<section class="block inv-near-dup" aria-label="Possible duplicates">
         <p class="helper">These look like the same thing:</p>
         ${nearDup.map((pair) => `<div class="inv-near-dup-row">
@@ -4333,7 +4344,6 @@ function inventoryScreen() {
           <button type="button" class="text-button" data-action="inv-merge" data-id="${esc(pair.a.id)}" data-extra="${esc(pair.b.id)}">Merge these?</button>
         </div>`).join("")}
       </section>` : ""}
-      <div id="inv-results" aria-live="polite">${inventoryResultsMarkup()}</div>
       <div class="inv-switch" role="tablist">
         <button type="button" role="tab" class="${inventoryView === "items" ? "on" : ""}" aria-selected="${inventoryView === "items"}" data-action="inv-view" data-id="items">Everything${count ? ` (${count})` : ""}</button>
         <button type="button" role="tab" class="${inventoryView === "shop" ? "on" : ""}" aria-selected="${inventoryView === "shop"}" data-action="inv-view" data-id="shop">To buy${toBuy.length ? ` (${toBuy.length})` : ""}</button>
@@ -4603,7 +4613,7 @@ function itemsMarkup() {
     items = itemsInPlace(inventory, placeId, containerId);
   }
   if (!items.length) {
-    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Tap Add item or say what you put where.", "inv-add", "Add item")}</section>`;
+    return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use Add above or the full form.", "inv-add", "Add manually")}</section>`;
   }
   return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block inv-item-list">${items.map((item) => inventoryItemRow(item)).join("")}</section>`;
 }
@@ -4632,8 +4642,10 @@ function shoppingMarkup(toBuy) {
 
 function resultCard(row) {
   const item = row.item;
+  const countLine = item.count != null ? `${item.count} counted` : "";
+  const meta = [item.location || "No place yet", countLine, whenLabel(item.updatedAt) ? `Updated ${whenLabel(item.updatedAt)}` : ""].filter(Boolean).join(" · ");
   return `<button type="button" class="inv-result" data-action="inv-edit" data-id="${esc(item.id)}">
-    <span class="inv-result-copy"><strong>${esc(item.name)}</strong><span class="inv-where">${esc(item.location || "No place yet")}</span><small>${esc(whenLabel(item.updatedAt) ? `Updated ${whenLabel(item.updatedAt)}` : "")}</small></span>
+    <span class="inv-result-copy"><strong>${esc(item.name)}</strong><span class="inv-where">${esc(meta)}</span></span>
     ${stockPill(item.stock)}
   </button>`;
 }
@@ -4659,6 +4671,7 @@ function inventoryResultsMarkup() {
 function refreshInventoryResults() {
   const box = document.querySelector("#inv-results");
   if (box) box.innerHTML = inventoryResultsMarkup();
+  else if (screen.name === "inventory") render();
 }
 
 let searchTimer = null;
@@ -4706,11 +4719,13 @@ onSemanticState(() => {
 
 let activeListen = null;
 let searchListening = false;
+let addListening = false;
 
 function stopListening() {
   activeListen?.cancel();
   activeListen = null;
   searchListening = false;
+  addListening = false;
 }
 
 function startUpdateListening() {
@@ -4756,23 +4771,55 @@ function startSearchListening() {
   stopListening();
   searchListening = true;
   const input = document.querySelector("#inv-search");
-  document.querySelector(".inv-mic")?.classList.add("listening");
+  const mic = document.querySelector(".inv-search-panel .inv-mic");
+  mic?.classList.add("listening");
   activeListen = listen({
     win: window,
     onText: (text) => { if (input) input.value = text; },
     onDone: (text) => {
       activeListen = null;
       searchListening = false;
-      document.querySelector(".inv-mic")?.classList.remove("listening");
+      mic?.classList.remove("listening");
       if (input) input.value = text;
       runInventorySearch(text);
     },
     onError: (code) => {
       activeListen = null;
       searchListening = false;
-      document.querySelector(".inv-mic")?.classList.remove("listening");
+      mic?.classList.remove("listening");
       const message = speechErrorMessage(code);
       if (message) showToast(message);
+    },
+  });
+}
+
+function startAddListening() {
+  stopListening();
+  addListening = true;
+  const input = document.querySelector("#inv-quick-said");
+  const mic = document.querySelector(".inv-add-panel .inv-mic");
+  mic?.classList.add("listening");
+  activeListen = listen({
+    win: window,
+    onText: (text) => {
+      if (input) input.value = text;
+      inventoryInlineUpdate.draftText = text;
+    },
+    onDone: (text) => {
+      activeListen = null;
+      addListening = false;
+      mic?.classList.remove("listening");
+      if (input) input.value = text;
+      inventoryInlineUpdate.draftText = text;
+      proposeInventoryUpdate(text);
+    },
+    onError: (code) => {
+      activeListen = null;
+      addListening = false;
+      mic?.classList.remove("listening");
+      const message = speechErrorMessage(code);
+      if (message) showToast(message);
+      render();
     },
   });
 }
@@ -5395,6 +5442,11 @@ function handleInventoryClick(action, target, event) {
     event.preventDefault();
     if (searchListening) { activeListen?.stop(); return; }
     startSearchListening();
+  }
+  if (action === "inv-add-mic") {
+    event.preventDefault();
+    if (addListening) { activeListen?.stop(); return; }
+    startAddListening();
   }
   if (action === "inv-listen") {
     event.preventDefault();

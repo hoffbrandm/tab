@@ -109,6 +109,7 @@ async function main() {
     await page.goto(`http://127.0.0.1:${port}/#/inventory`);
     await ensureTabE2e(page, port);
     await page.fill("#inv-search", "tape");
+    await page.fill("#inv-quick-said", "");
     await injectSafeAreaOverlay(page, vp.safe);
     await snap(page, join(OUT, `${vp.id}--screen--inventory-search.png`));
 

@@ -27,7 +27,7 @@ function startStaticServer(dir) {
 }
 
 async function addManualItem(page, name) {
-  await page.locator('[data-action="inv-add"].primary.wide').tap();
+  await page.getByRole("button", { name: /Add manually/i }).tap();
   await page.waitForSelector("#inv-item-form .sheet-save-bar", { timeout: 8000 });
   await page.fill('#inv-item-form input[name="name"]', name);
   await page.locator('#inv-item-form .sheet-save-bar button[type="submit"]').tap();
@@ -64,7 +64,7 @@ test("WebKit 390px: manual add and voice confirm save three items into the list"
   }
 
   await page.fill("#inv-quick-said", "Picture hooks in the kitchen drawer");
-  await page.locator(".inv-quick-send").tap();
+  await page.locator(".inv-add-submit").tap();
   await page.waitForSelector("#inv-quick-confirm-form .sheet-save-bar", { timeout: 15000 });
   const voiceName = await page.inputValue('#inv-quick-confirm-form input[name="name"]');
   assert.ok(voiceName.trim(), "voice check should propose an item name");
@@ -83,7 +83,7 @@ test("WebKit 390px: manual add and voice confirm save three items into the list"
   assert.match(tabLabel || "", /\(4\)/);
 
   await page.screenshot({ path: "/opt/cursor/artifacts/inv-list-four-items-390.png", fullPage: false });
-  await page.locator('[data-action="inv-add"].primary.wide').tap();
+  await page.getByRole("button", { name: /Add manually/i }).tap();
   await page.waitForSelector("#inv-item-form .sheet-save-bar", { timeout: 8000 });
   await page.screenshot({ path: "/opt/cursor/artifacts/inv-manual-add-sheet-390.png", fullPage: false });
 

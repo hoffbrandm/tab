@@ -52,7 +52,7 @@ test("WebKit: inventory shows inline update box at top", async (t) => {
   const input = page.locator("#inv-quick-said");
   await input.waitFor({ state: "visible", timeout: 15000 });
   const placeholder = await input.getAttribute("placeholder");
-  assert.match(placeholder || "", /filament/i);
+  assert.match(placeholder || "", /^Add:/);
   await page.screenshot({ path: "/opt/cursor/artifacts/inv-inline-empty-webkit.png" });
   await page.route(/generativelanguage\.googleapis\.com/, async (route) => {
     if (route.request().url().includes("generateContent")) {
@@ -80,7 +80,7 @@ test("WebKit: inventory shows inline update box at top", async (t) => {
     } else await route.fulfill({ status: 200, body: '{"models":[]}' });
   });
   await input.fill("3D printer filament is out, office");
-  await page.locator(".inv-quick-send").click();
+  await page.locator(".inv-add-submit").click();
   await page.waitForSelector("#inv-quick-confirm-form", { timeout: 10000 });
   await page.waitForSelector('#inv-quick-confirm-form input[name="name"]', { timeout: 5000 });
   const name = await page.inputValue('#inv-quick-confirm-form input[name="name"]');

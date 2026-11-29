@@ -349,7 +349,7 @@ test("WebKit 390px: inventory item, room, box, locations done, and smart setting
   const { page, browser } = c;
   await ensureTabE2e(page, port);
   await page.goto(`http://127.0.0.1:${port}/#/inventory`);
-  await page.locator('[data-action="inv-add"].primary.wide').tap();
+  await page.getByRole("button", { name: /Add manually/i }).tap();
   await page.fill('#inv-item-form input[name="name"]', "Tape");
   await tapStickySave(page, "inv-item-form");
   await assertSheetClosed(page);
@@ -391,7 +391,7 @@ test("WebKit 390px: inventory edit item form saves", async (t) => {
   const { page, browser } = c;
   await ensureTabE2e(page, port);
   await page.goto(`http://127.0.0.1:${port}/#/inventory`);
-  await page.locator('[data-action="inv-add"].primary.wide').tap();
+  await page.getByRole("button", { name: /Add manually/i }).tap();
   await page.fill('#inv-item-form input[name="name"]', "Glue");
   await tapStickySave(page, "inv-item-form");
   await assertSheetClosed(page);
