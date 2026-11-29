@@ -19,8 +19,8 @@ const MATRIX = [
   ["looking for a timer plug", { intent: "search" }],
   ["find superglue", { intent: "search" }],
   ["RJ45", { intent: "ambiguous", item: /RJ45/i, room: "Walk-in", box: "Ethernet box" }],
-  ["picture hooks", { intent: "ambiguous", item: /hook/i, room: "Walk-in", box: "—" }],
-  ["nappies", { intent: "ambiguous", item: /napp/i, room: "not set", box: "—" }],
+  ["picture hooks", { intent: "ambiguous", item: /hook/i, room: "Walk-in", box: "not set" }],
+  ["nappies", { intent: "ambiguous", item: /napp/i, room: "not set", box: "not set" }],
   [
     "put 2 RJ45 plugs in the ethernet box",
     { intent: "add", item: "RJ45 plug", count: 2, room: "Walk-in", box: "Ethernet box" },
@@ -43,7 +43,11 @@ const MATRIX = [
   ],
   [
     "2.5 mm electrical cable in the workshop",
-    { intent: "add", item: /cable/i, room: "not set", box: "New box: Workshop", count: null },
+    { intent: "add", item: "2.5 mm electrical cable", room: "Workshop", box: "not set", count: null, stock: "plenty" },
+  ],
+  [
+    "half a box of screws in the workshop",
+    { intent: "add", item: "Screw", room: "Workshop", box: "not set", count: null, stock: "plenty", note: /half/i },
   ],
   [
     "Male plug socket, three in the electrical box",
@@ -51,19 +55,15 @@ const MATRIX = [
   ],
   [
     "Running out of nappies",
-    { intent: "add", item: /napp/i, stock: "out", room: "not set", box: "—", count: null },
+    { intent: "add", item: /napp/i, stock: "out", room: "not set", box: "not set", count: null },
   ],
   [
     "Picture hooks here, we've got loads",
-    { intent: "add", item: /hook/i, stock: "plenty", room: "not set", box: /New box: here/i, count: null },
+    { intent: "add", item: "Picture hook", room: "not set", box: "not set", count: null, stock: "plenty", note: /loads/i },
   ],
   [
     "Put the nappies back, only 3 left",
-    { intent: "add", item: /napp/i, count: 3, room: "not set", box: "—" },
-  ],
-  [
-    "half a box of screws in the workshop",
-    { intent: "add", item: /screw/i, room: "not set", box: "New box: Workshop", count: null },
+    { intent: "add", item: /napp/i, count: 3, room: "not set", box: "not set" },
   ],
   [
     "Spare batteries, about 8 left, in the blue box",
@@ -92,6 +92,8 @@ for (const [said, expect] of MATRIX) {
     for (const key of ["count", "stock"]) {
       if (expect[key] !== undefined) assert.equal(got[key], expect[key], key);
     }
+    if (expect.note instanceof RegExp) assert.match(got.note || "", expect.note, "note");
+    else if (expect.note !== undefined) assert.equal(got.note, expect.note, "note");
     for (const key of ["item", "room", "box", "searchQuery"]) {
       if (expect[key] instanceof RegExp) assert.match(String(got[key] || ""), expect[key], key);
       else if (expect[key] !== undefined) assert.equal(got[key], expect[key], key);

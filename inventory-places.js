@@ -6,7 +6,8 @@ import { cleanupItemNames } from "./inventory-name-cleanup.js";
 import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
 import { itemSimilarityScore, rankItemsEnhanced, normaliseItemKey } from "./inventory-match.js";
 
-const ROOM_WORDS = /\b(?:upstairs|downstairs|loft|attic|garage|shed|kitchen|utility|hall|hallway|landing|bathroom|ensuite|en suite|bedroom|nursery|office|study|lounge|living room|dining room|playroom|conservatory|garden|porch|cellar|basement|walk[-\s]?in|car|boot|room)\b/;
+const ROOM_WORDS = /\b(?:upstairs|downstairs|loft|attic|garage|shed|kitchen|utility|hall|hallway|landing|bathroom|ensuite|en suite|bedroom|nursery|office|study|lounge|living room|dining room|playroom|conservatory|garden|porch|cellar|basement|walk[-\s]?in|workshop|car|boot|room)\b/;
+const DEICTIC_LOCATION = /^(?:here|there|over here|over there|right here|down here|up here|in here|in there|this one|that one|it|them|this|that)\b/i;
 const FURNITURE_WORDS = /\b(?:cupboard|wardrobe|closet|cabinet|shelf|shelves|shelving|unit|dresser|desk|sideboard|chest|bookcase|rack|fridge|freezer|larder|pantry|airing|stairs|sink|bed|table|counter|worktop|island|cot|sofa)\b/;
 const CONTAINER_WORDS = /\b(?:box|tub|bag|tin|jar|basket|crate|drawer|caddy|case|pouch|tray|bin|bucket|organiser|organizer|pot|container|envelope|folder|file|toolbox|holdall)\b/;
 
@@ -479,8 +480,44 @@ export function attachItemLocation(inventory, item, { containerId, placeId, cont
   return item;
 }
 
+function sanitiseLocationParts(parts, inventory) {
+  const strip = (text) => {
+    const t = clean(text, 80);
+    if (!t) return "";
+    if (DEICTIC_LOCATION.test(normalise(t))) return "";
+    return t;
+  };
+  parts.containerName = strip(parts.containerName);
+  parts.placeName = strip(parts.placeName);
+  if (parts.containerName && !parts.placeName && !looksLikeContainer(parts.containerName)) {
+    const placeRank = rankPlaces(parts.containerName, inventory);
+    if (placeRank[0]?.score >= 0.78) {
+      parts.placeName = placeRank[0].item.name;
+      parts.containerName = "";
+      parts.needsPlace = false;
+    } else {
+      parts.placeName = parts.containerName;
+      parts.containerName = "";
+      parts.needsPlace = false;
+    }
+  }
+  return parts;
+}
+
 /** Resolve spoken / formatted location text onto proposal fields. */
 export function resolveLocationOnProposal(inventory, proposal) {
+  if (proposal.locationIsHere) {
+    proposal.containerText = "";
+    proposal.placeText = "";
+    proposal.showContainerPicker = false;
+    proposal.showPlacePicker = false;
+    proposal.needsPlace = false;
+    proposal.containerId = null;
+    proposal.placeId = null;
+    proposal.pickContainerId = "new";
+    proposal.pickPlaceId = "";
+    return proposal;
+  }
   let parts;
   if (proposal.containerText || proposal.placeText) {
     parts = {
@@ -496,9 +533,12 @@ export function resolveLocationOnProposal(inventory, proposal) {
     proposal.containerText = parts.containerName;
     proposal.placeText = parts.placeName;
   }
+  parts = sanitiseLocationParts(parts, inventory);
+  proposal.containerText = parts.containerName;
+  proposal.placeText = parts.placeName;
   proposal.needsPlace = parts.needsPlace && !parts.placeName;
 
-  const ranked = rankContainers(parts.containerName, inventory);
+  const ranked = parts.containerName ? rankContainers(parts.containerName, inventory) : [];
   proposal.containerCandidates = ranked.map((row) => ({
     id: row.item.id,
     name: row.item.name,
@@ -506,7 +546,7 @@ export function resolveLocationOnProposal(inventory, proposal) {
     score: Number(row.score.toFixed(2)),
   }));
 
-  const placeRanked = rankPlaces(parts.placeName || parts.containerName, inventory);
+  const placeRanked = rankPlaces(parts.placeName, inventory);
   proposal.placeCandidates = placeRanked.map((row) => ({
     id: row.item.id,
     name: row.item.name,

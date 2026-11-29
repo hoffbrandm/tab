@@ -7,7 +7,9 @@ import { emptyInventory, understandSearch, understandUpdate } from "./inventory.
 import { finalizeInventoryProposal } from "./inventory-match.js";
 import { findContainer, findPlace, resolveLocationOnProposal } from "./inventory-places.js";
 import { normalizeProposalQuantityAndName } from "./inventory-name-cleanup.js";
-import { formatDisplayName, singular, tokens } from "./inventory-text.js";
+import { formatDisplayName, normalise, singular } from "./inventory-text.js";
+
+const DEICTIC = /^(?:here|there|over here|over there|in here|in there|this one|that one|it|them|this|that)\b/i;
 
 const ADD_SIGNAL =
   /\b(?:put|placed|moved|stashed|stored|added|i(?:'ve| have) (?:got|put)|we(?:'ve| have) (?:got|put)|got \d+|have \d+)\b/i;
@@ -54,6 +56,9 @@ export function classifyInventoryIntent(text, inventory = emptyInventory()) {
 
 /** Room line for the add preview — never invent "New room" without spoken place text. */
 export function previewRoomForProposal(inventory, proposal) {
+  if (proposal.locationIsHere) return "not set";
+  const placeText = String(proposal.placeText || "").trim();
+  if (placeText && DEICTIC.test(normalise(placeText))) return "not set";
   if (proposal.placeId) {
     return findPlace(inventory, proposal.placeId)?.name || proposal.placeText || "not set";
   }
@@ -71,31 +76,40 @@ export function previewRoomForProposal(inventory, proposal) {
   return "not set";
 }
 
+function previewStockLabel(proposal) {
+  return proposal.stock || "plenty";
+}
+
 export function previewBoxForProposal(inventory, proposal) {
+  if (proposal.locationIsHere) return "not set";
+  const boxText = String(proposal.containerText || "").trim();
+  if (boxText && DEICTIC.test(normalise(boxText))) return "not set";
   if (proposal.containerId) {
     const c = findContainer(inventory, proposal.containerId);
     return c?.name || proposal.containerText || "—";
   }
   if (proposal.pickContainerId === "new" && proposal.containerText) return `New box: ${proposal.containerText}`;
   if (proposal.containerText && proposal.showContainerPicker) return `New box: ${proposal.containerText}`;
-  return proposal.containerText || "—";
+  return proposal.containerText ? proposal.containerText : "not set";
 }
 
 export function displayItemTitle(proposal) {
   const raw = proposal.name || proposal.itemText || "";
   if (!raw) return "";
-  const bits = tokens(raw);
-  if (!bits.length) return formatDisplayName(raw);
-  const last = bits[bits.length - 1];
-  bits[bits.length - 1] = singular(last);
-  return formatDisplayName(bits.join(" "));
+  const trimmed = raw.replace(/\s+/g, " ").trim();
+  const words = trimmed.split(" ");
+  if (words.length) {
+    const last = words[words.length - 1].toLowerCase();
+    words[words.length - 1] = singular(last);
+  }
+  return formatDisplayName(words.join(" "));
 }
 
 /** Rules-only add preview for the unified box (no save). */
 export function buildRulesAddProposal(text, inventory = emptyInventory(), { lastItemId = null } = {}) {
   const proposal = understandUpdate(text, inventory, { lastItemId });
   finalizeInventoryProposal(proposal, inventory);
-  resolveLocationOnProposal(inventory, proposal);
+  if (!proposal.locationIsHere) resolveLocationOnProposal(inventory, proposal);
   polishRulesProposal(proposal, text);
   return proposal;
 }
@@ -118,6 +132,7 @@ export function describeInventoryUtterance(text, inventory = emptyInventory(), {
     count: proposal.count ?? null,
     room: previewRoomForProposal(inventory, proposal),
     box: previewBoxForProposal(inventory, proposal),
-    stock: proposal.stock,
+    stock: previewStockLabel(proposal),
+    note: proposal.note || "",
   };
 }
