@@ -2592,6 +2592,28 @@ function openLocalWorkbook() {
     count: inventory.items.length,
     names: inventory.items.map((item) => item.name).sort(),
   });
+  window.__tabE2e = {
+    scrollLocked: () => document.body.dataset.sheetScrollLock === "1",
+    modalOpen: () => document.body.classList.contains("modal-open"),
+    store: () => JSON.parse(JSON.stringify(store)),
+    household: () => JSON.parse(JSON.stringify(household())),
+    inventory: () => JSON.parse(JSON.stringify({
+      items: inventory.items,
+      places: inventory.places || [],
+      containers: inventory.containers || [],
+    })),
+    openSheet(kind, list, id) {
+      if (kind === "transaction-expense") openTransaction("expense", list);
+      else if (kind === "transaction-repayment") openTransaction("repayment", list);
+      else if (kind === "friend") openFriendForm(id ? byId(id) : undefined);
+      else if (kind === "inv-place") openInventoryPlace();
+      else if (kind === "inv-item") openInventoryItem(null, "");
+      else if (kind === "inv-locations") openInventoryLocations();
+      else if (kind === "inv-ai-settings") openInventoryAiSettings();
+      else openItem(kind, list, id);
+    },
+    aiSettings: () => readAiSettings(localStorage),
+  };
   history.replaceState(null, "", `${location.pathname}#/home`);
   render();
 }
@@ -2865,7 +2887,7 @@ document.addEventListener("click", async (event) => {
     target.remove();
   }
 
-  if (action === "close-modal") closeModal();
+  if (action === "close-modal" || action === "modal-close") closeModal();
   if (action === "confirm-delete-transaction") askDelete("transaction", modal.transaction.id, "this entry");
   if (action === "confirm-delete-friend") askDelete("friend", modal.friend.id, "friend and history");
   if (action === "confirm-delete-person") askDelete("person", modal.person.id, "this person", "Their income and payslip rows will be removed. Donations keep the typed name.");
