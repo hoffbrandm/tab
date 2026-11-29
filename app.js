@@ -110,6 +110,7 @@ import {
   shouldShowSafariHomeHint,
 } from "./session.js";
 import { emptyStore, parseStore } from "./store.js";
+import { enhanceAllSheetSaves } from "./modal-sticky-save.js";
 import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./swipe-row.js";
 import {
   applyProposalLocationPick,
@@ -439,6 +440,7 @@ function render() {
   document.body.classList.toggle("inventory-screen", boot.name === "ready" && screen.name === "inventory");
   renderModal();
   if (boot.name === "ready" && screen.name === "inventory" && inventoryReady()) maybeLoadSemantic();
+  requestAnimationFrame(() => enhanceAllSheetSaves());
 }
 
 function readyScreen() {
