@@ -1630,8 +1630,28 @@ textarea {
   min-height: 92px;
 }
 textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
+.inv-panel {
+  margin: 0 0 18px;
+}
+.inv-panel-title {
+  margin: 0 0 4px;
+  font-size: 1.12rem;
+  letter-spacing: -0.03em;
+}
+.inv-panel-hint {
+  margin: 0 0 10px;
+}
+.inv-manual-add {
+  margin: 10px 0 0;
+  font-size: 0.88rem;
+}
+.inv-settings-inline {
+  display: inline;
+  padding: 8px 0;
+  min-height: 44px;
+}
 .inv-quick-update {
-  margin: 0 0 8px;
+  margin: 0;
 }
 .inv-quick-update-row {
   display: flex;
@@ -1649,6 +1669,7 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   font-size: 16px;
   font-weight: 500;
 }
+.inv-add-submit,
 .inv-quick-send {
   flex: none;
   min-width: 4.7rem;
@@ -1746,11 +1767,29 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
 }
 .mic-icon { flex: none; }
 .inv-search {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+  margin: 0;
 }
-.inv-search input { flex: 1 1 auto; min-width: 0; -webkit-appearance: none; appearance: none; }
+.inv-search-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.inv-search-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid #d7d6d0;
+  border-radius: 12px;
+  background: #fff;
+  padding: 10px 13px;
+  font-size: 16px;
+  font-weight: 500;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.inv-search-panel #inv-results {
+  margin-top: 12px;
+}
 .inv-mic {
   flex: none;
   width: 51px;
