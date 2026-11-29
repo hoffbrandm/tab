@@ -1,5 +1,5 @@
 import { balanceFor, balanceText, formatMoney, parseMoneyToPence, resolveSplit, runningBalances, splitByPeople, splitExact, splitExpense } from "./calculations.js";
-import { createGistStore, GistError } from "./gist-store.js";
+import { createGistStore, GistError, isDefiniteGitHubAuthRejection } from "./gist-store.js";
 import {
   addMonths,
   addPendingRow,
@@ -103,7 +103,12 @@ import {
 } from "./household.js";
 import { readHomeSectionState, writeHomeSectionOpen } from "./home-sections.js";
 import { createPersistQueue } from "./persist-queue.js";
-import { createSession } from "./session.js";
+import {
+  createPersistentSession,
+  dismissSafariHomeHint,
+  requestPersistentStorage,
+  shouldShowSafariHomeHint,
+} from "./session.js";
 import { emptyStore, parseStore } from "./store.js";
 import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./swipe-row.js";
 import {
@@ -163,7 +168,10 @@ const INV_BROWSER_MIC_KEY = "tab.inventory.browserMic";
 const SCREENS = ["home", "weeklies", "monthlies", "planned", "annual", "pots", "payslips", "ani", "giving", "more", "tabs", "inventory"];
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const sessionStore = createSession({ storage: window.sessionStorage });
+const sessionStore = createPersistentSession({
+  localStorage: window.localStorage,
+  sessionStorage: window.sessionStorage,
+});
 
 let session = null;
 let gist = null;
@@ -326,9 +334,10 @@ function openWithToken(token, login = "") {
 async function bootApp() {
   boot = { name: "loading" };
   render();
-  const saved = sessionStore.read();
+  await requestPersistentStorage();
+  const saved = await sessionStore.read();
   if (!saved) {
-    boot = { name: "signed-out" };
+    boot = { name: "signed-out", showHomeScreenHint: shouldShowSafariHomeHint() };
     render();
     return;
   }
@@ -336,7 +345,7 @@ async function bootApp() {
     openWithToken(saved.token, saved.login);
     const identity = await gist.identify();
     session.login = identity.login;
-    sessionStore.write({ token: saved.token, login: identity.login });
+    await sessionStore.write({ token: saved.token, login: identity.login });
     const payload = await gist.read();
     store = payload.store;
     gistId = payload.gistId;
@@ -346,11 +355,11 @@ async function bootApp() {
     loadInventory();
     if (payload.oneOffsRewritten || payload.payslipsRewritten) persist().catch(() => {});
   } catch (error) {
-    if (error instanceof GistError && error.status === 401) {
-      sessionStore.clear();
+    if (isDefiniteGitHubAuthRejection(error)) {
+      await sessionStore.clear();
       session = null;
       gist = null;
-      boot = { name: "signed-out", reason: "token" };
+      boot = { name: "signed-out", reason: "token", showHomeScreenHint: shouldShowSafariHomeHint() };
       render();
       return;
     }
@@ -479,6 +488,11 @@ function signInScreen() {
   const reason = boot.reason === "token"
     ? "That GitHub token was rejected. Create a new gist-only token and try again."
     : "";
+  const homeHint = boot.showHomeScreenHint ? `<details class="gate-hint" open>
+    <summary>Keep your token on iPhone</summary>
+    <p class="helper">Safari tabs can forget sign-in after about a week. Open Tab from your <strong>Home Screen</strong> (Share → Add to Home Screen) so this phone remembers your token.</p>
+    <button type="button" class="text-button" data-action="dismiss-home-hint">Got it</button>
+  </details>` : "";
   return `<section class="shell gate">
     <header class="topbar"><span class="wordmark">TAB</span></header>
     <div class="intro"><p class="eyebrow">Private household</p><h1>One workbook. A private gist.</h1>
@@ -492,7 +506,8 @@ function signInScreen() {
         <label>GitHub token
           <input type="password" name="token" required autocomplete="current-password" spellcheck="false" />
         </label>
-        <p class="helper">Use a fine-grained token with <strong>Gists: Read and write</strong> only. A password manager can remember it on your phone.</p>
+        <p class="helper">Use a fine-grained token with <strong>Gists: Read and write</strong> only. Tab stores it on this device only (never in your gist). A password manager can fill it too.</p>
+        ${homeHint}
         <p class="form-error" id="form-error"></p>
         <button class="primary wide" type="submit">Sign in</button>
       </form>
@@ -2547,7 +2562,7 @@ function openLocalWorkbook() {
 }
 
 function signOut() {
-  sessionStore.clear();
+  void sessionStore.clear();
   session = null;
   gist = null;
   store = emptyStore();
@@ -2926,6 +2941,11 @@ document.addEventListener("click", async (event) => {
     else showToast(sync.message || "Could not delete");
   }
   if (action === "sign-out") signOut();
+  if (action === "dismiss-home-hint") {
+    dismissSafariHomeHint();
+    boot = { ...boot, showHomeScreenHint: false };
+    render();
+  }
   if (action === "local-workbook") {
     event.preventDefault();
     event.stopPropagation();
@@ -3147,7 +3167,8 @@ async function signIn(event) {
   try {
     const client = createGistStore({ token });
     const identity = await client.identify();
-    sessionStore.write({ token, login: identity.login });
+    await sessionStore.write({ token, login: identity.login });
+    await requestPersistentStorage();
     await bootApp();
   } catch (error) {
     showFormError(error.message);

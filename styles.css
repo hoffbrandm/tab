@@ -306,6 +306,14 @@ select:focus-visible {
   gap: 14px;
 }
 .gate-card { margin-top: 28px; }
+.gate-hint {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #e4e3dd;
+  background: #faf9f6;
+}
+.gate-hint summary { font-weight: 700; cursor: pointer; }
 .account-card { margin-top: 22px; }
 .account-copy { margin: 6px 0 0; }
 .gate form { display: grid; gap: 16px; }

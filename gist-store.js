@@ -13,6 +13,11 @@ export class GistError extends Error {
   }
 }
 
+/** Only a definite 401 means the stored token is invalid — not rate limits, 5xx, or network blips. */
+export function isDefiniteGitHubAuthRejection(error) {
+  return error instanceof GistError && error.status === 401;
+}
+
 export function matchingGists(gists, { description = GIST_DESCRIPTION, filename = GIST_FILENAME } = {}) {
   const matches = (gists || []).filter((gist) => gist && gist.description === description);
   matches.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
