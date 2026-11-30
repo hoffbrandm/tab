@@ -168,6 +168,8 @@ test("minCount visible on item edit sheet light + dark", async () => {
       assert.ok(await label.isVisible());
       const minInput = page.locator('input[name="minCount"]');
       assert.equal(await minInput.inputValue(), "2");
+      await minInput.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
       await page.screenshot({ path: join(shotDir, file), fullPage: false });
     } finally {
       await browser.close();
