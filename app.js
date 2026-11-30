@@ -173,6 +173,8 @@ import {
   mediaDataUrl,
 } from "./inventory-media.js";
 import { createMediaStore, createMemoryMediaStore } from "./inventory-media-store.js";
+import { buildInsuranceReportHtml } from "./inventory-insurance-report.js";
+import { readOfflineSnapshot, writeOfflineSnapshot } from "./inventory-offline-cache.js";
 import { loadSemantic, onSemanticState, semanticScores, semanticState } from "./inventory-semantic.js";
 import { listen, speechErrorMessage, speechSupported } from "./inventory-speech.js";
 import {
@@ -2637,6 +2639,10 @@ function inventoryMediaThumbSrc(photoId) {
   return blob ? mediaDataUrl(blob) : "";
 }
 
+function cacheOfflineInventorySnapshot() {
+  if (!inventoryReady()) return;
+  writeOfflineSnapshot(inventory, inventoryMedia);
+}
 
 function openLocalWorkbook() {
   localSession = true;
@@ -4167,8 +4173,17 @@ async function loadInventory() {
     inventoryState = { name: "ready" };
     if (JSON.stringify(inventory) !== before) inventoryQueue.schedule();
     await loadMedia();
+    cacheOfflineInventorySnapshot();
   } catch (error) {
-    inventoryState = { name: "error", message: error.message || "The inventory could not be opened." };
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const cached = offline ? readOfflineSnapshot() : null;
+    if (cached?.inventory) {
+      inventory = consolidateInventory(cached.inventory);
+      inventoryMedia = cached.media || emptyMediaStore();
+      inventoryState = { name: "ready", offline: true };
+    } else {
+      inventoryState = { name: "error", message: error.message || "The inventory could not be opened." };
+    }
   }
   if (boot.name === "ready" && screen.name === "inventory" && !modal) render();
 }
@@ -4190,6 +4205,7 @@ async function persistMedia() {
   try {
     inventoryMedia = await mediaClient.write(inventoryMedia, gistId);
     mediaSync = { name: "saved" };
+    cacheOfflineInventorySnapshot();
   } catch (error) {
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
     mediaSync = {
@@ -4211,6 +4227,7 @@ async function persistInventory() {
     inventory = generation === invGeneration ? merged : mergeInventories(inventory, merged);
     invSync = { name: "saved" };
     updateSyncChip();
+    cacheOfflineInventorySnapshot();
     const typing = document.activeElement?.matches?.("input, textarea");
     if (JSON.stringify(inventory) !== before && screen.name === "inventory" && !modal && !typing) render();
   } catch (error) {
@@ -4519,7 +4536,11 @@ function inventoryScreen() {
   } else if (inventoryState.name === "error") {
     body = `<div class="empty-lines"><p class="form-error">${esc(inventoryState.message)}</p><button class="text-button" type="button" data-action="inv-reload">Try again</button></div>`;
   } else {
+    const offlineNote = inventoryState.offline
+      ? `<p class="helper inv-offline-note">Offline — showing your last saved copy. Edits queue until you’re back online.</p>`
+      : "";
     body = `
+      ${offlineNote}
       ${inventoryUnifiedSection()}
       ${inventoryNearDupSection()}
       ${inventoryValueSummaryMarkup()}
@@ -5276,18 +5297,38 @@ function inventoryExtraFields(item) {
 
 function inventoryValueSummaryMarkup() {
   const { householdPence, byRoom } = inventoryValueTotals(inventory);
-  if (!householdPence) return "";
   const singleRoom = byRoom.length === 1
     ? ` · ${esc(byRoom[0].label)} ${formatMoney(byRoom[0].pence)}`
     : "";
-  const total = `<p class="helper inv-value-summary">Total value <strong>${formatMoney(householdPence)}</strong>${singleRoom}</p>`;
-  if (byRoom.length <= 1) return total;
-  if (byRoom.length === 2) {
+  const total = householdPence
+    ? `<p class="helper inv-value-summary">Total value <strong>${formatMoney(householdPence)}</strong>${singleRoom}</p>`
+    : "";
+  let breakdown = "";
+  if (householdPence && byRoom.length === 2) {
     const line = byRoom.map((row) => `${esc(row.label)} ${formatMoney(row.pence)}`).join(" · ");
-    return `${total}<p class="helper inv-value-rooms">${line}</p>`;
+    breakdown = `<p class="helper inv-value-rooms">${line}</p>`;
+  } else if (householdPence && byRoom.length > 2) {
+    const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
+    breakdown = `<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
   }
-  const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
-  return `${total}<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
+  return `${total}${breakdown}<p class="helper inv-actions-row"><button type="button" class="secondary inv-insurance-btn" data-action="inv-insurance-print">Insurance report</button></p>`;
+}
+
+function openInsurancePrintReport() {
+  if (!inventoryReady()) return;
+  const html = buildInsuranceReportHtml(inventory, inventoryMedia);
+  const win = window.open("", "_blank", "noopener");
+  if (!win) {
+    showToast("Allow pop-ups to print the report.");
+    return;
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  win.onload = () => {
+    try { win.print(); } catch { /* print blocked */ }
+  };
 }
 
 function inventoryPhotoField(item) {
@@ -5326,6 +5367,7 @@ function commitInventoryPhoto(compressed, itemId) {
     if (item) item.photoId = compressed.id;
   });
   mediaQueue.schedule();
+  cacheOfflineInventorySnapshot();
 }
 
 function manualItemLocationFields(item, proposal = {}) {
@@ -5945,6 +5987,10 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-edit") { event.preventDefault(); stopListening(); openInventoryItem(id); }
   if (action === "inv-view") { inventoryView = id === "shop" ? "shop" : "items"; render(); }
   if (action === "inv-reload") loadInventory().then(render);
+  if (action === "inv-insurance-print") {
+    event.preventDefault();
+    openInsurancePrintReport();
+  }
   if (action === "inv-photo-clear") {
     event.preventDefault();
     if (modal?.kind === "inv-item") {
@@ -6151,5 +6197,9 @@ document.addEventListener("change", (event) => {
     if (newInput) newInput.hidden = pick !== "__new__";
   }
 });
+
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register(new URL("./tab-sw.js", import.meta.url), { scope: "./" }).catch(() => {});
+}
 
 bootApp();
