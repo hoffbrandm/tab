@@ -16,10 +16,15 @@ import {
   consolidateInventory,
   findExistingByName,
   mergeTwoItems,
-  nearDuplicatePairs,
   normaliseItemKey,
   rankItemsEnhanced,
 } from "./inventory-match.js";
+import {
+  mergeNotDuplicatesLists,
+  nearDuplicatePairs,
+  parseNotDuplicates,
+  recordNotDuplicate,
+} from "./inventory-duplicates.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
 import { cleanupItemNames, extractQuantityCount, stripQuantityPhrasesFromName } from "./inventory-name-cleanup.js";
 import {
@@ -42,11 +47,21 @@ export {
   findExistingByName,
   mergeTwoItems,
   modelTokensConflict,
-  nearDuplicatePairs,
   normaliseItemKey,
   rankItemsEnhanced,
   suggestItemNames,
 } from "./inventory-match.js";
+
+export {
+  duplicateDisplayMeta,
+  duplicatePairKey,
+  isPairDismissed,
+  mergeNotDuplicatesLists,
+  nearDuplicatePairs,
+  parseNotDuplicates,
+  recordNotDuplicate,
+} from "./inventory-duplicates.js";
+export { itemQualifierConflict } from "./inventory-model-tokens.js";
 
 export const INVENTORY_FILENAME = "inventory.json";
 export const STOCK_LEVELS = ["plenty", "low", "out"];
@@ -59,7 +74,7 @@ export const LOW_STOCK_COUNT_THRESHOLD = 5;
 /* ------------------------------------------------------------------ model */
 
 export function emptyInventory() {
-  return { version: 2, items: [], places: [], containers: [], deleted: [] };
+  return { version: 2, items: [], places: [], containers: [], deleted: [], notDuplicates: [] };
 }
 
 export {
@@ -165,6 +180,7 @@ export function parseInventory(raw) {
       updatedAt: isoOr(row.updatedAt, epoch),
     }))
     : [];
+  out.notDuplicates = parseNotDuplicates(raw.notDuplicates);
   upgradeInventoryModel(out);
   return out;
 }
@@ -192,8 +208,10 @@ export function mergeInventories(local, remote, now = new Date()) {
   // Keep the order the local copy had, with anything new from the other phone after it.
   const order = new Map(a.items.map((item, index) => [item.id, index]));
   items.sort((x, y) => (order.get(x.id) ?? 1e9) - (order.get(y.id) ?? 1e9));
-  const merged = { version: 2, places, containers, items, deleted: [...tombs].map(([id, at]) => ({ id, at })) };
+  const notDuplicates = mergeNotDuplicatesLists(a.notDuplicates, b.notDuplicates);
+  const merged = { version: 2, places, containers, items, deleted: [...tombs].map(([id, at]) => ({ id, at })), notDuplicates };
   dedupeInventoryLocations(merged, { now });
+  if (!merged.notDuplicates) merged.notDuplicates = [];
   return syncItemLocationFields(merged);
 }
 

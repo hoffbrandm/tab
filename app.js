@@ -144,9 +144,11 @@ import {
   resolveLocationOnProposal,
   syncItemLocationFields,
   mergeInventories,
+  duplicateDisplayMeta,
   mergeTwoItems,
   nearDuplicatePairs,
   normaliseItemKey,
+  recordNotDuplicate,
   removeItem,
   restoreItem,
   searchItems,
@@ -224,7 +226,6 @@ function parseLocationFilter(filter) {
   return { placeId: "", containerId: "" };
 }
 let inventorySearch = { text: "", found: null };
-let inventoryNearDupDismissed = new Set();
 let inventoryInlineUpdate = emptyQuickUpdateState();
 let inlineProposeTicket = 0;
 
@@ -441,6 +442,13 @@ function applyLocal(mutator, { render: shouldRender = true } = {}) {
 }
 
 function render() {
+  const keepInvSearchFocus = boot.name === "ready" && screen.name === "inventory"
+    && document.activeElement?.id === "inv-quick-said";
+  const invInput = keepInvSearchFocus ? {
+    value: document.activeElement.value,
+    start: document.activeElement.selectionStart,
+    end: document.activeElement.selectionEnd,
+  } : null;
   if (boot.name === "loading") app.innerHTML = `<section class="busy"><p>Opening your household…</p></section>`;
   else if (boot.name === "error") app.innerHTML = errorScreen(boot.message, "Try again", "reload");
   else if (boot.name === "signed-out") app.innerHTML = signInScreen();
@@ -448,7 +456,17 @@ function render() {
   document.body.classList.toggle("inventory-screen", boot.name === "ready" && screen.name === "inventory");
   renderModal();
   if (boot.name === "ready" && screen.name === "inventory" && inventoryReady()) maybeLoadSemantic();
-  requestAnimationFrame(() => enhanceAllSheetSaves());
+  requestAnimationFrame(() => {
+    enhanceAllSheetSaves();
+    if (invInput) {
+      const input = document.querySelector("#inv-quick-said");
+      if (input) {
+        input.value = invInput.value;
+        input.focus({ preventScroll: true });
+        try { input.setSelectionRange(invInput.start, invInput.end); } catch { /* iOS */ }
+      }
+    }
+  });
 }
 
 function readyScreen() {
@@ -1791,6 +1809,8 @@ function modalMarkup() {
     "inv-place": inventoryPlaceForm,
     "inv-place-delete": inventoryPlaceDeleteForm,
     "inv-ai-settings": inventoryAiSettingsForm,
+    "inv-dup-merge": inventoryDupMergeForm,
+    "inv-dup-dismiss-all": inventoryDupDismissAllForm,
   };
   return kinds[modal.kind] ? kinds[modal.kind]() : "";
 }
@@ -3108,6 +3128,7 @@ document.addEventListener("submit", (event) => {
     "inv-place-form": saveInventoryPlace,
     "inv-place-delete-form": saveInventoryPlaceDelete,
     "inv-ai-settings-form": saveInventoryAiSettings,
+    "inv-dup-merge-form": saveInventoryDupMerge,
   };
   const handler = handlers[event.target.id];
   if (handler) handler(event);
@@ -3118,7 +3139,19 @@ document.addEventListener("input", (event) => {
     const value = event.target.value;
     inventoryInlineUpdate.draftText = value;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => runInventoryUnifiedInput(value), 140);
+    clearTimeout(classifyTimer);
+    if (!value.trim()) {
+      inventorySearch.text = "";
+      inventorySearch.found = null;
+      inventoryInlineUpdate.intentMode = "none";
+      if (inventoryInlineUpdate.phase === "preview") {
+        inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null };
+      }
+      patchInventoryUnifiedDom();
+      return;
+    }
+    searchTimer = setTimeout(() => runInventorySearchOnly(value), 220);
+    classifyTimer = setTimeout(() => runInventoryClassification(value), 420);
   }
   if (event.target.id === "inv-said" && modal?.kind === "inv-update") modal.text = event.target.value;
   if (event.target.name === "name" && modal?.kind === "inv-update" && modal.phase === "confirm") {
@@ -4174,6 +4207,35 @@ function inventoryAddPreviewMarkup(s) {
   </section>`;
 }
 
+function inventoryUnifiedMetaMarkup() {
+  const s = inventoryInlineUpdate;
+  return `${s.error && s.phase !== "confirm" ? `<p class="form-error">${esc(s.error)}</p>` : ""}${
+    s.phase === "think" ? `<p class="helper inv-progress" role="status">Working out what you said…</p>` : ""}`;
+}
+
+function patchInventoryUnifiedDom() {
+  const panel = document.querySelector(".inv-unified-panel");
+  if (!panel) {
+    if (screen.name === "inventory") render();
+    return;
+  }
+  const s = inventoryInlineUpdate;
+  const input = panel.querySelector("#inv-quick-said");
+  if (input) input.disabled = s.phase === "think";
+  const mic = panel.querySelector(".inv-mic");
+  if (mic) mic.classList.toggle("listening", boxListening);
+  const meta = panel.querySelector("#inv-unified-meta");
+  if (meta) meta.innerHTML = inventoryUnifiedMetaMarkup();
+  refreshInventoryResults();
+  const preview = panel.querySelector("#inv-unified-preview");
+  if (preview) preview.innerHTML = s.phase === "preview" && s.proposal ? inventoryAddPreviewMarkup(s) : "";
+  const confirm = panel.querySelector("#inv-unified-confirm");
+  if (confirm) {
+    confirm.innerHTML = s.phase === "confirm" && s.proposal ? inventoryInlineConfirmMarkup(s) : "";
+  }
+  requestAnimationFrame(() => enhanceAllSheetSaves());
+}
+
 function inventoryUnifiedSection() {
   const s = inventoryInlineUpdate;
   const boxText = s.draftText || inventorySearch.text || "";
@@ -4187,12 +4249,11 @@ function inventoryUnifiedSection() {
           aria-labelledby="inv-unified-label" ${s.phase === "think" ? "disabled" : ""} />
         ${invBrowserMicOn() && speechSupported(window) ? `<button type="button" class="inv-mic${boxListening ? " listening" : ""}" data-action="inv-unified-mic" aria-label="${boxListening ? "Stop listening" : "Speak (experimental)"}">${MIC_ICON}</button>` : ""}
       </div>
-      ${s.error && s.phase !== "confirm" ? `<p class="form-error">${esc(s.error)}</p>` : ""}
-      ${s.phase === "think" ? `<p class="helper inv-progress" role="status">Working out what you said…</p>` : ""}
     </form>
+    <div id="inv-unified-meta">${inventoryUnifiedMetaMarkup()}</div>
     <div id="inv-results" aria-live="polite">${inventoryResultsMarkup()}</div>
-    ${s.phase === "preview" && s.proposal ? inventoryAddPreviewMarkup(s) : ""}
-    ${s.phase === "confirm" && s.proposal ? inventoryInlineConfirmMarkup(s) : ""}
+    <div id="inv-unified-preview">${s.phase === "preview" && s.proposal ? inventoryAddPreviewMarkup(s) : ""}</div>
+    <div id="inv-unified-confirm">${s.phase === "confirm" && s.proposal ? inventoryInlineConfirmMarkup(s) : ""}</div>
     <p class="helper inv-manual-add"><button class="text-button" type="button" data-action="inv-add">Add manually with the full form</button></p>
     <p class="helper inv-manual-add"><button class="text-button inv-settings-inline" type="button" data-action="inv-ai-settings">Smart understanding</button></p>
   </section>`;
@@ -4330,10 +4391,42 @@ function inventoryInlineConfirmMarkup(s) {
   </form>`;
 }
 
+function inventoryDupMiniCard(item) {
+  const meta = duplicateDisplayMeta(inventory, item);
+  const bits = [
+    meta.count ? `×${esc(meta.count)}` : "",
+    meta.room !== "not set" ? esc(meta.room) : "",
+    meta.box !== "not set" ? esc(meta.box) : "",
+  ].filter(Boolean);
+  const metaLine = bits.length ? bits.join(" · ") : "No location yet";
+  return `<button type="button" class="inv-dup-mini" data-action="inv-edit" data-id="${esc(item.id)}">
+    <span class="inv-dup-mini-name">${esc(item.name)}</span>
+    <span class="inv-dup-mini-meta">${metaLine}</span>
+  </button>`;
+}
+
+function inventoryNearDupSection() {
+  const pairs = inventoryReady() ? nearDuplicatePairs(inventory) : [];
+  if (!pairs.length) return "";
+  return `<details class="block inv-near-dup">
+    <summary class="inv-near-dup-summary">Possible duplicates (${pairs.length})</summary>
+    <p class="inv-near-dup-toolbar"><button type="button" class="secondary inv-dup-btn" data-action="inv-dup-dismiss-all">Dismiss all</button></p>
+    ${pairs.map((pair) => `<article class="inv-dup-pair">
+      <div class="inv-dup-pair-cards">
+        ${inventoryDupMiniCard(pair.a)}
+        ${inventoryDupMiniCard(pair.b)}
+      </div>
+      <div class="inv-dup-pair-actions">
+        <button type="button" class="primary inv-dup-btn" data-action="inv-dup-merge-open" data-id="${esc(pair.a.id)}" data-extra="${esc(pair.b.id)}">Merge</button>
+        <button type="button" class="secondary inv-dup-btn" data-action="inv-dup-not-same" data-id="${esc(pair.a.id)}" data-extra="${esc(pair.b.id)}">Not the same</button>
+      </div>
+    </article>`).join("")}
+  </details>`;
+}
+
 function inventoryScreen() {
   const toBuy = inventoryReady() ? shoppingList(inventory) : [];
   const count = inventory.items.length;
-  const nearDup = inventoryReady() ? nearDuplicatePairs(inventory.items).filter((pair) => !inventoryNearDupDismissed.has(pair.a.id + ":" + pair.b.id)) : [];
   const help = "One box: ask or say what you added — Tab picks search vs add. Nothing saves until you tap Save. Low and Run out go on To buy.";
   let body;
   if (inventoryState.name === "loading" || inventoryState.name === "idle") {
@@ -4343,13 +4436,7 @@ function inventoryScreen() {
   } else {
     body = `
       ${inventoryUnifiedSection()}
-      ${nearDup.length ? `<section class="block inv-near-dup" aria-label="Possible duplicates">
-        <p class="helper">These look like the same thing:</p>
-        ${nearDup.map((pair) => `<div class="inv-near-dup-row">
-          <span>${esc(pair.a.name)} · ${esc(pair.b.name)}</span>
-          <button type="button" class="text-button" data-action="inv-merge" data-id="${esc(pair.a.id)}" data-extra="${esc(pair.b.id)}">Merge these?</button>
-        </div>`).join("")}
-      </section>` : ""}
+      ${inventoryNearDupSection()}
       <div class="inv-switch" role="tablist">
         <button type="button" role="tab" class="${inventoryView === "items" ? "on" : ""}" aria-selected="${inventoryView === "items"}" data-action="inv-view" data-id="items">Everything${count ? ` (${count})` : ""}</button>
         <button type="button" role="tab" class="${inventoryView === "shop" ? "on" : ""}" aria-selected="${inventoryView === "shop"}" data-action="inv-view" data-id="shop">To buy${toBuy.length ? ` (${toBuy.length})` : ""}</button>
@@ -4540,6 +4627,36 @@ function inventoryLocationsForm() {
   </form>`;
 }
 
+function inventoryDupMergeForm() {
+  const a = inventoryItem(modal.idA);
+  const b = inventoryItem(modal.idB);
+  if (!a || !b) return "";
+  const keep = modal.keepId || a.id;
+  return `<form id="inv-dup-merge-form">${modalHead("Merge items")}
+    <p class="helper">Pick the name to keep. Location and stock come from the newer entry.</p>
+    <div class="inv-dup-merge-pick" role="radiogroup" aria-label="Name to keep">
+      <label class="inv-dup-merge-opt"><input type="radio" name="keepId" value="${esc(a.id)}" ${keep === a.id ? "checked" : ""} /> ${esc(a.name)}</label>
+      <label class="inv-dup-merge-opt"><input type="radio" name="keepId" value="${esc(b.id)}" ${keep === b.id ? "checked" : ""} /> ${esc(b.name)}</label>
+    </div>
+    <p class="form-error" id="form-error"></p>
+    <div class="confirm-actions">
+      <button type="button" class="secondary" data-action="close-modal">Cancel</button>
+      <button type="submit" class="primary">Merge</button>
+    </div>
+  </form>`;
+}
+
+function inventoryDupDismissAllForm() {
+  const n = modal.count || 0;
+  return `<div class="delete-confirm">${modalHead("Dismiss all?")}
+    <p class="helper">${n} pair${n === 1 ? "" : "s"} will not be suggested again.</p>
+    <div class="confirm-actions">
+      <button type="button" class="secondary" data-action="close-modal">Keep showing</button>
+      <button type="button" class="primary" data-action="inv-dup-dismiss-all-confirmed">Dismiss all</button>
+    </div>
+  </div>`;
+}
+
 function inventoryPlaceForm() {
   const place = modal.placeId ? findPlace(inventory, modal.placeId) : null;
   return `<form id="inv-place-form">${modalHead(place ? "Rename room" : "Add room")}
@@ -4679,10 +4796,10 @@ function inventoryResultsMarkup() {
 function refreshInventoryResults() {
   const box = document.querySelector("#inv-results");
   if (box) box.innerHTML = inventoryResultsMarkup();
-  else if (screen.name === "inventory") render();
 }
 
 let searchTimer = null;
+let classifyTimer = null;
 let searchTicket = 0;
 let previewTicket = 0;
 
@@ -4692,7 +4809,7 @@ function refreshAddPreview(text) {
   if (!said) {
     if (inventoryInlineUpdate.phase === "preview") {
       inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null, intentMode: "none" };
-      render();
+      patchInventoryUnifiedDom();
     }
     return;
   }
@@ -4700,7 +4817,7 @@ function refreshAddPreview(text) {
   if (mode !== "add" && mode !== "ambiguous") {
     if (inventoryInlineUpdate.phase === "preview") {
       inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null, intentMode: mode };
-      render();
+      patchInventoryUnifiedDom();
     } else {
       inventoryInlineUpdate.intentMode = mode;
     }
@@ -4717,10 +4834,10 @@ function refreshAddPreview(text) {
     proposal,
     error: "",
   };
-  render();
+  patchInventoryUnifiedDom();
 }
 
-async function runInventoryUnifiedInput(text) {
+async function runInventorySearchOnly(text) {
   const said = String(text || "");
   inventoryInlineUpdate.draftText = said;
   inventorySearch.text = said;
@@ -4730,11 +4847,26 @@ async function runInventoryUnifiedInput(text) {
     ? (buildRulesAddProposal(said, inventory, { lastItemId: lastInventoryItemId }).itemText || said)
     : said;
   await runInventorySearch(searchText);
+}
+
+async function runInventoryClassification(text) {
+  const said = String(text || "").trim();
+  if (!said) return;
+  inventoryInlineUpdate.draftText = said;
+  const mode = classifyInventoryIntent(said, inventory);
+  inventoryInlineUpdate.intentMode = mode;
   if (mode === "add" || mode === "ambiguous") refreshAddPreview(said);
   else if (inventoryInlineUpdate.phase === "preview") {
     inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null };
-    render();
+    patchInventoryUnifiedDom();
   }
+}
+
+async function runInventoryUnifiedInput(text) {
+  const said = String(text || "");
+  inventoryInlineUpdate.draftText = said;
+  await runInventorySearchOnly(said);
+  await runInventoryClassification(said);
 }
 
 async function runInventorySearch(text) {
@@ -4852,7 +4984,7 @@ function startUnifiedListening() {
       mic?.classList.remove("listening");
       const message = speechErrorMessage(code);
       if (message) showToast(message);
-      render();
+      patchInventoryUnifiedDom();
     },
   });
 }
@@ -5494,20 +5626,69 @@ function markBought(id) {
   showToast(`${item.name} back to Plenty`, { action: "inv-undo", actionLabel: "Undo" });
 }
 
-function mergeInventoryPair(idA, idB) {
+function mergeInventoryPairWithKeep(keepId, dropId) {
+  const keep = inventoryItem(keepId);
+  const drop = inventoryItem(dropId);
+  if (!keep || !drop) return false;
+  const keepName = keep.name;
   if (!changeInventory(() => {
-    const a = inventoryItem(idA);
-    const b = inventoryItem(idB);
+    const a = inventoryItem(keepId);
+    const b = inventoryItem(dropId);
     if (!a || !b) return;
     const merged = mergeTwoItems(a, b);
-    inventory.items = inventory.items.filter((row) => row.id !== b.id);
-    const index = inventory.items.findIndex((row) => row.id === a.id);
+    merged.name = keepName;
+    const index = inventory.items.findIndex((row) => row.id === keepId);
     if (index >= 0) inventory.items[index] = merged;
-    removeItem(inventory, b.id);
-    inventoryNearDupDismissed.add(`${idA}:${idB}`);
-  })) return;
+    removeItem(inventory, dropId);
+  })) return false;
+  modal = null;
+  renderModal();
   render();
-  showToast(`Merged into ${inventoryItem(idA)?.name || "one item"}`);
+  showToast(`Merged into ${keepName}`);
+  inventoryQueue.schedule();
+  return true;
+}
+
+function dismissDupPair(idA, idB) {
+  if (!changeInventory(() => recordNotDuplicate(inventory, idA, idB))) return;
+  render();
+  inventoryQueue.schedule();
+}
+
+function openInventoryDupMerge(idA, idB) {
+  if (!inventoryItem(idA) || !inventoryItem(idB)) return;
+  modal = { kind: "inv-dup-merge", idA, idB, keepId: idA };
+  renderModal();
+}
+
+function openInventoryDupDismissAll() {
+  const pairs = nearDuplicatePairs(inventory);
+  if (!pairs.length) return;
+  modal = { kind: "inv-dup-dismiss-all", pairs, count: pairs.length };
+  renderModal();
+}
+
+function saveInventoryDupMerge(event) {
+  event.preventDefault();
+  if (modal?.kind !== "inv-dup-merge") return;
+  const keepId = String(new FormData(event.target).get("keepId") || "");
+  const { idA, idB } = modal;
+  const dropId = keepId === idA ? idB : keepId === idB ? idA : "";
+  if (!keepId || !dropId) return showFormError("Pick which name to keep.");
+  mergeInventoryPairWithKeep(keepId, dropId);
+}
+
+function confirmDismissAllDupPairs() {
+  const pairs = modal?.kind === "inv-dup-dismiss-all" ? modal.pairs : [];
+  if (!pairs?.length) return;
+  if (!changeInventory(() => {
+    for (const pair of pairs) recordNotDuplicate(inventory, pair.a.id, pair.b.id);
+  })) return;
+  modal = null;
+  renderModal();
+  render();
+  showToast("Dismissed duplicate suggestions");
+  inventoryQueue.schedule();
 }
 
 async function shareShoppingList() {
@@ -5579,9 +5760,21 @@ function handleInventoryClick(action, target, event) {
     render();
     focusInvQuickInput();
   }
-  if (action === "inv-merge" && id && extra) {
+  if (action === "inv-dup-merge-open" && id && extra) {
     event.preventDefault();
-    mergeInventoryPair(id, extra);
+    openInventoryDupMerge(id, extra);
+  }
+  if (action === "inv-dup-not-same" && id && extra) {
+    event.preventDefault();
+    dismissDupPair(id, extra);
+  }
+  if (action === "inv-dup-dismiss-all") {
+    event.preventDefault();
+    openInventoryDupDismissAll();
+  }
+  if (action === "inv-dup-dismiss-all-confirmed") {
+    event.preventDefault();
+    confirmDismissAllDupPairs();
   }
   if (action === "inv-name-fill" && extra) {
     event.preventDefault();

@@ -344,6 +344,7 @@ export function upgradeInventoryModel(inventory, { now = new Date() } = {}) {
   };
   if (!inventory.places) inventory.places = [];
   if (!inventory.containers) inventory.containers = [];
+  if (!inventory.notDuplicates) inventory.notDuplicates = [];
   if (!needsWork) {
     inventory.version = 2;
     const dedupe = dedupeInventoryLocations(inventory, { now });
