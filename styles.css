@@ -2309,7 +2309,24 @@ button.inv-item-row.line-main {
   flex-direction: row;
   align-items: center;
 }
+.inv-actions-row { margin: 4px 0 10px; }
+.inv-insurance-btn {
+  width: 100%;
+  max-width: 22rem;
+  min-height: 44px;
+}
+.inv-offline-note {
+  background: var(--emphasis-bg);
+  color: var(--emphasis-fg);
+  padding: 8px 10px;
+  border-radius: 8px;
+}
 @media (prefers-color-scheme: dark) {
+  .inv-insurance-btn.secondary {
+    background: var(--emphasis-bg);
+    color: var(--emphasis-fg);
+    border-color: var(--line);
+  }
   .inv-badge-expiry { background: #3a3018; color: #f0d59a; }
   .inv-badge-lent { background: #24303a; color: #b8d4e8; }
   .inv-badge-value { background: #1e3a32; color: #b8ead8; }
