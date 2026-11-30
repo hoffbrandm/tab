@@ -799,7 +799,7 @@ body.inventory-screen #toast {
   bottom: calc(64px + env(safe-area-inset-bottom) + 12px);
   top: auto;
   transform: translateX(-50%);
-  z-index: 50;
+  z-index: 1106;
   background-color: #1b1f1d;
   color: #ffffff;
   opacity: 0;

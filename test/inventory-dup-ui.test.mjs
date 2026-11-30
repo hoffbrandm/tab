@@ -158,6 +158,9 @@ for (const mode of ["light", "dark"]) {
       assert.ok(Math.abs(yAfter - scrollY) < 80, "scroll position roughly preserved");
       await waitForInventoryToastReady(page);
       await assertInventoryToastContrast(page, `dup toast ${mode}`);
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
       await page.waitForFunction(() => {
         const toast = document.querySelector("#toast.show");
         const dock = document.querySelector(".dock");
