@@ -16,20 +16,33 @@ const shotDir = "/opt/cursor/artifacts";
 
 const FIELDS_SEED = {
   version: 2,
-  places: [{ id: "loft", name: "Loft", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z" }],
-  containers: [],
+  places: [
+    { id: "loft", name: "Loft", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z" },
+    { id: "garage", name: "Garage", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z" },
+  ],
+  containers: [{ id: "box1", name: "Toolbox", placeId: "garage", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z" }],
   items: [
     {
       id: "w1",
       name: "Torque wrench",
       stock: "plenty",
-      count: 1,
+      count: 2,
+      minCount: 2,
       valuePence: 4500,
       lentTo: "Alex",
       lentReturn: "2026-12-20",
       expiryDate: "2026-12-18",
-      minCount: 1,
       placeId: "loft",
+      updatedAt: "2026-12-01T12:00:00.000Z",
+      createdAt: "2026-12-01T12:00:00.000Z",
+    },
+    {
+      id: "w2",
+      name: "Socket set",
+      stock: "plenty",
+      valuePence: 3000,
+      placeId: "garage",
+      containerId: "box1",
       updatedAt: "2026-12-01T12:00:00.000Z",
       createdAt: "2026-12-01T12:00:00.000Z",
     },
@@ -81,6 +94,7 @@ async function openInventoryFields(page, port) {
   }
   await page.goto(`http://127.0.0.1:${port}/#/inventory`);
   await page.waitForSelector(".inv-value-summary", { timeout: 15000 });
+  await page.waitForSelector(".inv-browse-field select", { timeout: 15000 });
 }
 
 test("extended fields inventory UI 390 viewport light + dark + Noir", async () => {
@@ -98,6 +112,10 @@ test("extended fields inventory UI 390 viewport light + dark + Noir", async () =
       await openInventoryFields(page, port);
       await auditPageContrast(page, `inventory fields ${mode}`);
       assert.ok(await page.locator(".inv-badge-lent").count() >= 1);
+      const selectText = await page.locator(".inv-browse-field select").evaluate(
+        (el) => el.selectedOptions?.[0]?.textContent?.trim() || "",
+      );
+      assert.equal(selectText, "Everything");
       await page.screenshot({ path, fullPage: false });
     } finally {
       await browser.close();
@@ -131,6 +149,30 @@ test("extended fields inventory UI 390 viewport light + dark + Noir", async () =
 
   assert.notEqual(md5(lightPath), md5(noirPath), "Noir invert screenshot must differ from light");
   assert.notEqual(md5(darkPath), md5(noirPath), "Noir invert screenshot must differ from dark");
+
+  server.close();
+});
+
+test("minCount visible on item edit sheet light + dark", async () => {
+  mkdirSync(shotDir, { recursive: true });
+  const port = 18900 + Math.floor(Math.random() * 500);
+  const server = await startStaticServer(root, port);
+
+  for (const [mode, file] of [["light", "inventory-fields-edit-mincount-390-light.png"], ["dark", "inventory-fields-edit-mincount-390-dark.png"]]) {
+    const { browser, page } = await webkitPage(mode, FIELDS_SEED);
+    try {
+      await openInventoryFields(page, port);
+      await page.getByRole("button", { name: /Torque wrench/i }).click();
+      await page.waitForSelector("#inv-item-form", { timeout: 10000 });
+      const label = await page.getByText("Low when at or below", { exact: false });
+      assert.ok(await label.isVisible());
+      const minInput = page.locator('input[name="minCount"]');
+      assert.equal(await minInput.inputValue(), "2");
+      await page.screenshot({ path: join(shotDir, file), fullPage: false });
+    } finally {
+      await browser.close();
+    }
+  }
 
   server.close();
 });

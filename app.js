@@ -5175,7 +5175,7 @@ function inventoryExtraFields(item) {
   const lent = item?.lentTo || "";
   const lentReturn = item?.lentReturn || "";
   return `<fieldset class="inv-extra"><legend>Details</legend>
-    <label>Low-stock at <span class="optional">optional — default 5</span>
+    <label>Low when at or below <span class="optional">optional — default 5</span>
       <input type="number" name="minCount" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 2" value="${esc(min)}" />
     </label>
     <label>Expiry <span class="optional">optional</span>
@@ -5194,8 +5194,17 @@ function inventoryExtraFields(item) {
 function inventoryValueSummaryMarkup() {
   const { householdPence, byRoom } = inventoryValueTotals(inventory);
   if (!householdPence) return "";
-  const top = byRoom.slice(0, 3).map((row) => `${esc(row.label)} ${formatMoney(row.pence)}`).join(" · ");
-  return `<p class="helper inv-value-summary">Insured-style total <strong>${formatMoney(householdPence)}</strong>${top ? ` — ${top}` : ""}</p>`;
+  const singleRoom = byRoom.length === 1
+    ? ` · ${esc(byRoom[0].label)} ${formatMoney(byRoom[0].pence)}`
+    : "";
+  const total = `<p class="helper inv-value-summary">Total value <strong>${formatMoney(householdPence)}</strong>${singleRoom}</p>`;
+  if (byRoom.length <= 1) return total;
+  if (byRoom.length === 2) {
+    const line = byRoom.map((row) => `${esc(row.label)} ${formatMoney(row.pence)}`).join(" · ");
+    return `${total}<p class="helper inv-value-rooms">${line}</p>`;
+  }
+  const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
+  return `${total}<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
 }
 
 function manualItemLocationFields(item, proposal = {}) {
