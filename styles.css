@@ -2219,16 +2219,13 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   gap: 2px;
 }
 .inv-item-row {
-  align-items: flex-start;
   text-align: left;
-  gap: 10px;
-  padding-top: 10px;
-  padding-bottom: 10px;
 }
 .inv-item-row-copy {
   display: grid;
   gap: 3px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .inv-item-row-title {
   display: flex;
@@ -2303,11 +2300,23 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   place-items: center;
   flex-shrink: 0;
 }
-.line-main.inv-item-row,
 button.inv-item-row.line-main {
-  display: flex;
-  flex-direction: row;
+  flex: 1;
   align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+button.inv-item-row.line-main .line-amount {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+button.inv-item-row.line-main .inv-row-thumb,
+button.inv-item-row.line-main .inv-row-photo-placeholder {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
 }
 .inv-actions-row { margin: 4px 0 10px; }
 .inv-insurance-btn {
