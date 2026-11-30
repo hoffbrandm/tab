@@ -474,6 +474,9 @@ select:focus-visible {
   box-shadow: var(--shadow);
   animation: rise 0.22s ease-out;
 }
+.modal:has(> .inv-photo-sheet) {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
 .modal form,
 .modal .delete-confirm {
   display: flex;

@@ -2518,10 +2518,14 @@ function donationForm() {
   </form>`;
 }
 
-function truncateForToast(text, max = 22) {
-  const t = String(text || "").trim();
+function truncateForToast(text, max = 24) {
+  let t = String(text || "").trim();
+  t = t.replace(/\s*\(edited\)\s*$/i, "").trim() || String(text || "").trim();
   if (t.length <= max) return t;
-  return `${t.slice(0, max - 1)}…`;
+  const cut = t.slice(0, max - 1);
+  const word = cut.replace(/\s+\S*$/, "").trim();
+  const base = word.length >= max * 0.5 ? word : cut;
+  return `${base}…`;
 }
 
 function inventorySaveToastLabel(verb, name) {
