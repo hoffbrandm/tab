@@ -151,7 +151,28 @@ for (const mode of ["light", "dark"]) {
       const yAfter = await page.evaluate(() => window.scrollY);
       assert.ok(Math.abs(yAfter - scrollY) < 80, "scroll position roughly preserved");
       await page.waitForSelector("#toast.show", { timeout: 5000 });
-      await auditModalContrast(page, `dup after save toast ${mode}`);
+      await page.waitForFunction(() => {
+        const toast = document.querySelector("#toast.show");
+        const dock = document.querySelector(".dock");
+        if (!toast || !dock) return false;
+        return dock.getBoundingClientRect().top - toast.getBoundingClientRect().bottom >= 8;
+      }, { timeout: 3000 });
+      const toastText = await page.locator("#toast .toast-text").textContent();
+      assert.match(toastText, /^Saved · /);
+      assert.ok(toastText.length < 48, "toast stays one short line");
+      const layout = await page.evaluate(() => {
+        const toast = document.querySelector("#toast.show");
+        const dock = document.querySelector(".dock");
+        const toastRect = toast.getBoundingClientRect();
+        const dockRect = dock.getBoundingClientRect();
+        return {
+          toastBottom: toastRect.bottom,
+          dockTop: dockRect.top,
+          gap: dockRect.top - toastRect.bottom,
+        };
+      });
+      assert.ok(layout.gap >= 6, `toast above dock (gap ${layout.gap}px)`);
+      await auditPageContrast(page, `dup after save toast ${mode}`);
       await page.screenshot({ path: join(shotDir, `inventory-dup-toast-390-${mode}.png`), fullPage: false });
       await page.screenshot({ path: join(shotDir, `inventory-dup-after-save-390-${mode}.png`), fullPage: false });
     } finally {

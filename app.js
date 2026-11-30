@@ -2518,15 +2518,29 @@ function donationForm() {
   </form>`;
 }
 
+function truncateForToast(text, max = 22) {
+  const t = String(text || "").trim();
+  if (t.length <= max) return t;
+  return `${t.slice(0, max - 1)}…`;
+}
+
+function inventorySaveToastLabel(verb, name) {
+  return `${verb} · ${truncateForToast(name)}`;
+}
+
 function showToast(message, { action, actionLabel } = {}) {
-  toast.replaceChildren(document.createTextNode(message));
+  toast.replaceChildren();
+  const text = document.createElement("span");
+  text.className = "toast-text";
+  text.textContent = message;
+  toast.append(text);
   if (action) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "toast-undo";
     button.dataset.action = action;
     button.textContent = actionLabel || "Undo";
-    toast.append(" ", button);
+    toast.append(button);
   }
   toast.classList.toggle("has-action", Boolean(action));
   toast.classList.add("show");
@@ -5845,7 +5859,7 @@ function saveInventoryChange(change, verb) {
       window.scrollTo(0, dupScrollY);
     });
   }
-  showToast(`${verb} ${saved.name}`, { action: "inv-undo", actionLabel: "Undo" });
+  showToast(inventorySaveToastLabel(verb, saved.name), { action: "inv-undo", actionLabel: "Undo" });
 }
 
 

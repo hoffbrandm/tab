@@ -150,6 +150,14 @@ test("UX round 2 WebKit screenshots light and dark (390 and 420)", async () => {
 
       await page.getByRole("button", { name: /Rooms.*boxes/i }).click();
       await page.waitForSelector(".inv-loc-card");
+      if (mode === "dark") {
+        const addRoomStyles = await page.locator("#inv-locations-form button.secondary", { hasText: "Add room" }).evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return { color: cs.color, backgroundColor: cs.backgroundColor };
+        });
+        const bg = addRoomStyles.backgroundColor.match(/\d+/g).map(Number);
+        assert.ok(bg[0] < 80 && bg[1] < 80 && bg[2] < 80, `Add room should use dark surface, got ${addRoomStyles.backgroundColor}`);
+      }
       await auditModalContrast(page, `rooms sheet ${mode} ${suffix}`);
       await page.screenshot({ path: join(shotDir, `inventory-ux-rooms-${suffix}-${mode}.png`), fullPage: false });
       await page.locator('[data-action="modal-close"]').click();

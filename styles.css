@@ -313,10 +313,22 @@ select:focus-visible {
 }
 
 .secondary {
-  background: #e8e8e3;
-  color: var(--ink);
   font-size: 0.91rem;
   padding: 0 10px;
+  border: 1px solid transparent;
+}
+@media (prefers-color-scheme: light) {
+  .secondary {
+    background: #e8e8e3;
+    color: var(--ink);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .secondary {
+    background: #2a2f2c;
+    color: #f5f5f2;
+    border-color: #4a524e;
+  }
 }
 
 .history { border-top: 1px solid var(--line); }
@@ -779,23 +791,40 @@ legend { padding: 0; margin-bottom: 7px; }
   text-decoration: underline;
 }
 
-/* Inventory: toast sits above the dock, opaque, out of the way of dup controls. */
+/* Inventory: toast fully above dock chrome (dock height + safe-area + 12px). */
 body.inventory-screen #toast {
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  bottom: calc(64px + env(safe-area-inset-bottom) + 12px);
   top: auto;
-  transform: translate(-50%, 100px);
-  z-index: 1105;
+  transform: translateX(-50%);
+  z-index: 6;
   background: var(--emphasis-bg);
   color: var(--emphasis-fg);
-  opacity: 1;
+  opacity: 0;
+  border-radius: 14px;
+  padding: 10px 14px;
+  line-height: 1.35;
+  max-width: calc(100% - 24px);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 8px;
 }
 body.inventory-screen #toast.show {
-  transform: translate(-50%, 0);
+  transform: translateX(-50%);
   opacity: 1;
+}
+body.inventory-screen #toast .toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(58vw, 240px);
 }
 body.inventory-screen #toast .toast-undo {
   color: var(--emphasis-fg);
+  flex: none;
+  text-decoration: underline;
+  white-space: nowrap;
 }
 
 .busy {
@@ -2252,28 +2281,62 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   border-radius: 10px;
 }
 .inv-loc-danger {
-  background: transparent;
-  color: var(--red);
   border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+}
+@media (prefers-color-scheme: light) {
+  .inv-loc-danger {
+    background: transparent;
+    color: var(--red);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .inv-loc-danger {
+    background: #2a2f2c;
+    color: #f0a89a;
+    border-color: #b85a50;
+  }
 }
 .inv-loc-danger:active {
   background: var(--red-soft);
 }
-.modal .secondary,
+.modal button.secondary,
 .modal .inv-loc-btn.secondary {
-  background: var(--segment-track);
-  color: var(--ink);
   border: 1px solid var(--field-border);
+}
+@media (prefers-color-scheme: light) {
+  .modal button.secondary,
+  .modal .inv-loc-btn.secondary {
+    background: #e8e8e3;
+    color: var(--ink);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .modal button.secondary,
+  .modal .inv-loc-btn.secondary {
+    background: #2a2f2c;
+    color: #f5f5f2;
+    border-color: #4a524e;
+  }
 }
 .modal .inv-loc-card-actions {
   flex: 0 0 auto;
   align-items: center;
 }
+.modal .inv-photo-sheet {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(92dvh - 72px);
+}
 .inv-photo-sheet .inv-photo-lightbox {
-  max-height: min(52dvh, 360px);
+  max-height: min(46dvh, 320px);
   width: auto;
   max-width: 100%;
   margin: 0 auto;
+}
+.inv-photo-sheet .sheet-save-bar {
+  padding-bottom: calc(20px + env(safe-area-inset-bottom) + 12px);
 }
 .inv-loc-box-list {
   margin: 0 0 10px;
