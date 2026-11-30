@@ -32,6 +32,7 @@ import {
   inventoryValueTotals,
   parseExpiryDate,
   parseMinCount,
+  parsePhotoId,
   parseValuePence,
   shoppingListFromItems,
 } from "./inventory-extended.js";
@@ -87,6 +88,7 @@ export {
   parseLentReturn,
   parseLentTo,
   parseMinCount,
+  parsePhotoId,
   parseValuePence,
   shoppingListFromItems,
 } from "./inventory-extended.js";
@@ -212,6 +214,7 @@ export function parseInventory(raw) {
       legacyLocation: cleanString(row.legacyLocation, 160),
       createdAt: isoOr(row.createdAt, epoch),
       updatedAt: isoOr(row.updatedAt, epoch),
+      photoId: parsePhotoId(row.photoId),
     }))
     : [];
   out.notDuplicates = parseNotDuplicates(raw.notDuplicates);
@@ -311,6 +314,7 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     valuePence: null,
     lentTo: null,
     lentReturn: null,
+    photoId: null,
   };
   applyExtendedItemFields(item, change);
   applyChangeLocation(inventory, change, item, at);
