@@ -59,8 +59,14 @@ test("typing in unified search keeps keyboard focus (WebKit 390)", async () => {
     const input = page.locator("#inv-quick-said");
     await input.click();
 
+    for (const ch of "rj") {
+      await input.press(ch);
+      await page.waitForTimeout(120);
+      assert.equal(await page.evaluate(() => document.activeElement?.id || ""), "inv-quick-said", `lost focus after "${ch}"`);
+    }
+
     const phrase = "rj45 connector";
-    for (const ch of phrase) {
+    for (const ch of phrase.slice(2)) {
       await input.press(ch);
       await page.waitForTimeout(120);
       const active = await page.evaluate(() => document.activeElement?.id || "");
