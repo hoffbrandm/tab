@@ -152,6 +152,12 @@ import {
   removeItem,
   restoreItem,
   searchItems,
+  clearItemLending,
+  daysUntilExpiry,
+  itemExpiringSoon,
+  itemsExpiringSoon,
+  itemsLent,
+  inventoryValueTotals,
   shoppingList,
   splitSearchResults,
   STOCK_LABELS,
@@ -161,6 +167,14 @@ import {
   understandUpdate,
 } from "./inventory.js";
 import { createInventoryStore, createMemoryInventoryStore } from "./inventory-store.js";
+import {
+  compressImageFile,
+  emptyMediaStore,
+  mediaDataUrl,
+} from "./inventory-media.js";
+import { createMediaStore, createMemoryMediaStore } from "./inventory-media-store.js";
+import { buildInsuranceReportHtml } from "./inventory-insurance-report.js";
+import { readOfflineSnapshot, writeOfflineSnapshot } from "./inventory-offline-cache.js";
 import { loadSemantic, onSemanticState, semanticScores, semanticState } from "./inventory-semantic.js";
 import { listen, speechErrorMessage, speechSupported } from "./inventory-speech.js";
 import {
@@ -213,17 +227,21 @@ let suppressClick = false;
 let inventory = emptyInventory();
 let inventoryState = { name: "idle" };
 let inventoryClient = null;
+let inventoryMedia = emptyMediaStore();
+let mediaClient = null;
+let mediaSync = { name: "saved" };
 let invSync = { name: "saved" };
 let invGeneration = 0;
 let inventoryView = "items";
 let inventoryBrowse = { filter: "" };
 
 function parseLocationFilter(filter) {
-  if (!filter) return { placeId: "", containerId: "" };
+  if (!filter) return { placeId: "", containerId: "", view: "" };
   const [kind, id] = String(filter).split(":");
-  if (kind === "place" && id) return { placeId: id, containerId: "" };
-  if (kind === "container" && id) return { placeId: "", containerId: id };
-  return { placeId: "", containerId: "" };
+  if (kind === "view" && id) return { placeId: "", containerId: "", view: id };
+  if (kind === "place" && id) return { placeId: id, containerId: "", view: "" };
+  if (kind === "container" && id) return { placeId: "", containerId: id, view: "" };
+  return { placeId: "", containerId: "", view: "" };
 }
 let inventorySearch = { text: "", found: null };
 let inventoryInlineUpdate = emptyQuickUpdateState();
@@ -243,6 +261,11 @@ const persistQueue = createPersistQueue({
 const inventoryQueue = createPersistQueue({
   persist: () => persistInventory(),
   debounceMs: 300,
+});
+
+const mediaQueue = createPersistQueue({
+  persist: () => persistMedia(),
+  debounceMs: 400,
 });
 
 function parseHash() {
@@ -346,6 +369,7 @@ function clearLocalStore() {
 function openWithToken(token, login = "") {
   gist = createGistStore({ token });
   inventoryClient = createInventoryStore({ token });
+  mediaClient = createMediaStore({ token });
   session = { login, token };
 }
 
@@ -2601,6 +2625,25 @@ function testInventorySeed() {
   return undefined;
 }
 
+function testMediaSeed() {
+  try {
+    const raw = sessionStorage.getItem("tab.test.inventory-media");
+    if (raw) return JSON.parse(raw);
+  } catch { /* ignore */ }
+  return undefined;
+}
+
+function inventoryMediaThumbSrc(photoId) {
+  if (!photoId) return "";
+  const blob = inventoryMedia.blobs?.[photoId];
+  return blob ? mediaDataUrl(blob) : "";
+}
+
+function cacheOfflineInventorySnapshot() {
+  if (!inventoryReady()) return;
+  writeOfflineSnapshot(inventory, inventoryMedia);
+}
+
 function openLocalWorkbook() {
   localSession = true;
   session = { login: "local", token: "" };
@@ -2612,6 +2655,7 @@ function openLocalWorkbook() {
   store = emptyStore();
   gistId = "local";
   inventoryClient = createMemoryInventoryStore(testInventorySeed());
+  mediaClient = createMemoryMediaStore(testMediaSeed());
   loadInventory();
   boot = { name: "ready" };
   sync = { name: "local" };
@@ -2656,6 +2700,8 @@ function signOut() {
   inventory = emptyInventory();
   inventoryState = { name: "idle" };
   inventoryClient = null;
+  mediaClient = null;
+  inventoryMedia = emptyMediaStore();
   inventorySearch = { text: "", found: null };
   boot = { name: "signed-out" };
   modal = null;
@@ -3079,6 +3125,22 @@ document.addEventListener("change", async (event) => {
   }
   if (action === "payslip-cat-side") {
     document.querySelector("[data-payslip-cat-ontop]")?.classList.toggle("hidden", event.target.value !== "pay");
+  }
+});
+
+document.addEventListener("change", async (event) => {
+  if (event.target.dataset?.action === "inv-photo-pick") {
+    const file = event.target.files?.[0];
+    if (!file || modal?.kind !== "inv-item") return;
+    try {
+      const compressed = await compressImageFile(file);
+      modal.pendingPhoto = compressed;
+      modal.clearPhoto = false;
+      renderModal();
+    } catch (error) {
+      showToast(error.message || "Could not add that photo.");
+    }
+    event.target.value = "";
   }
 });
 
@@ -4110,10 +4172,48 @@ async function loadInventory() {
     inventory = consolidateInventory(loaded);
     inventoryState = { name: "ready" };
     if (JSON.stringify(inventory) !== before) inventoryQueue.schedule();
+    await loadMedia();
+    cacheOfflineInventorySnapshot();
   } catch (error) {
-    inventoryState = { name: "error", message: error.message || "The inventory could not be opened." };
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const cached = offline ? readOfflineSnapshot() : null;
+    if (cached?.inventory) {
+      inventory = consolidateInventory(cached.inventory);
+      inventoryMedia = cached.media || emptyMediaStore();
+      inventoryState = { name: "ready", offline: true };
+    } else {
+      inventoryState = { name: "error", message: error.message || "The inventory could not be opened." };
+    }
   }
   if (boot.name === "ready" && screen.name === "inventory" && !modal) render();
+}
+
+async function loadMedia() {
+  if (!mediaClient || !gistId) return;
+  try {
+    const { media } = await mediaClient.read(gistId);
+    inventoryMedia = media;
+    mediaSync = { name: "saved" };
+  } catch {
+    mediaSync = { name: "error", message: "Photos could not be refreshed." };
+  }
+}
+
+async function persistMedia() {
+  if (!mediaClient || !gistId || !inventoryReady()) return;
+  mediaSync = { name: "saving" };
+  try {
+    inventoryMedia = await mediaClient.write(inventoryMedia, gistId);
+    mediaSync = { name: "saved" };
+    cacheOfflineInventorySnapshot();
+  } catch (error) {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    mediaSync = {
+      name: "error",
+      message: offline ? "Offline — photo changes queue until you’re back online." : error.message,
+    };
+    throw error;
+  }
 }
 
 async function persistInventory() {
@@ -4127,6 +4227,7 @@ async function persistInventory() {
     inventory = generation === invGeneration ? merged : mergeInventories(inventory, merged);
     invSync = { name: "saved" };
     updateSyncChip();
+    cacheOfflineInventorySnapshot();
     const typing = document.activeElement?.matches?.("input, textarea");
     if (JSON.stringify(inventory) !== before && screen.name === "inventory" && !modal && !typing) render();
   } catch (error) {
@@ -4169,6 +4270,7 @@ function whenLabel(iso) {
 }
 
 const MIC_ICON = `<svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true" width="20" height="20"><path fill="currentColor" d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V5.5a3.5 3.5 0 1 0-7 0V11a3.5 3.5 0 0 0 3.5 3.5Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V19H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.09A6 6 0 0 0 18 11Z"/></svg>`;
+const INV_CAMERA_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9.5 6.5 8 4H4v16h16V8h-5.5l-1.5-2h-4zM12 17a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>`;
 
 function activeInventoryUpdateProposal() {
   if (inventoryInlineUpdate.phase === "confirm" && inventoryInlineUpdate.proposal) return inventoryInlineUpdate;
@@ -4434,9 +4536,14 @@ function inventoryScreen() {
   } else if (inventoryState.name === "error") {
     body = `<div class="empty-lines"><p class="form-error">${esc(inventoryState.message)}</p><button class="text-button" type="button" data-action="inv-reload">Try again</button></div>`;
   } else {
+    const offlineNote = inventoryState.offline
+      ? `<p class="helper inv-offline-note">Offline — showing your last saved copy. Edits queue until you’re back online.</p>`
+      : "";
     body = `
+      ${offlineNote}
       ${inventoryUnifiedSection()}
       ${inventoryNearDupSection()}
+      ${inventoryValueSummaryMarkup()}
       <div class="inv-switch" role="tablist">
         <button type="button" role="tab" class="${inventoryView === "items" ? "on" : ""}" aria-selected="${inventoryView === "items"}" data-action="inv-view" data-id="items">Everything${count ? ` (${count})` : ""}</button>
         <button type="button" role="tab" class="${inventoryView === "shop" ? "on" : ""}" aria-selected="${inventoryView === "shop"}" data-action="inv-view" data-id="shop">To buy${toBuy.length ? ` (${toBuy.length})` : ""}</button>
@@ -4528,6 +4635,10 @@ function inventoryBrowseMarkup() {
         ${boxes.length ? `<optgroup label="Boxes">
           ${boxes.map((row) => `<option value="container:${esc(row.id)}"${selected === `container:${row.id}` ? " selected" : ""}>${esc(row.label)}</option>`).join("")}
         </optgroup>` : ""}
+        <optgroup label="Views">
+          <option value="view:expiring"${selected === "view:expiring" ? " selected" : ""}>Expiring soon (30 days)</option>
+          <option value="view:lent"${selected === "view:lent" ? " selected" : ""}>Lent out</option>
+        </optgroup>
       </select>
     </label>
     <button type="button" class="text-button inv-browse-manage" data-action="inv-locations-manage">Rooms &amp; boxes</button>
@@ -4714,15 +4825,32 @@ function inventoryListWhere(item) {
 function inventoryItemRow(item) {
   const where = inventoryListWhere(item);
   const countTag = item.count != null ? `<span class="inv-count-tag">${esc(String(item.count))}</span>` : "";
+  const days = item.expiryDate ? daysUntilExpiry(item.expiryDate) : null;
+  const expiryBadge = days != null && days >= 0 && days <= 30
+    ? `<span class="inv-badge inv-badge-expiry">${days === 0 ? "Expires today" : `Expires in ${days}d`}</span>`
+    : "";
+  const lentBadge = item.lentTo
+    ? `<span class="inv-badge inv-badge-lent">Lent · ${esc(item.lentTo)}${item.lentReturn ? ` · ${esc(item.lentReturn)}` : ""}</span>`
+    : "";
+  const valueTag = item.valuePence ? `<span class="inv-badge inv-badge-value">${formatMoney(item.valuePence)}</span>` : "";
+  const thumbSrc = inventoryMediaThumbSrc(item.photoId);
+  const photoLead = thumbSrc
+    ? `<img class="inv-row-thumb" src="${esc(thumbSrc)}" alt="" loading="lazy" width="44" height="44" />`
+    : `<span class="inv-row-photo-placeholder" aria-hidden="true">${INV_CAMERA_ICON}</span>`;
   const inner = `<button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
+    ${photoLead}
     <span class="inv-item-row-copy">
-      <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}</span>
+      <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${valueTag}${expiryBadge}${lentBadge}</span>
       <small class="inv-item-row-where">${esc(where)}</small>
     </span>
     <span class="line-amount">${stockPill(item.stock)}</span>
   </button>`;
+  const lentReturn = item.lentTo
+    ? `<button type="button" class="swipe-return" data-action="inv-return-lent" data-id="${esc(item.id)}">Return</button>`
+    : "";
   return `<div class="swipe-row" data-swipe>
     <div class="swipe-row-actions">
+      ${lentReturn}
       <button class="swipe-delete" type="button" data-action="remove-inv-item" data-id="${esc(item.id)}">Delete</button>
     </div>
     <article class="line swipe-row-front inv-item-swipe">${inner}</article>
@@ -4731,10 +4859,10 @@ function inventoryItemRow(item) {
 
 function itemsMarkup() {
   let items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
-  const { placeId, containerId } = parseLocationFilter(inventoryBrowse.filter);
-  if (placeId || containerId) {
-    items = itemsInPlace(inventory, placeId, containerId);
-  }
+  const { placeId, containerId, view } = parseLocationFilter(inventoryBrowse.filter);
+  if (view === "expiring") items = itemsExpiringSoon(inventory);
+  else if (view === "lent") items = itemsLent(inventory);
+  else if (placeId || containerId) items = itemsInPlace(inventory, placeId, containerId);
   if (!items.length) {
     return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above.", "", "")}</section>`;
   }
@@ -5127,6 +5255,11 @@ function snapshotInventoryForm() {
   if (data.has("note")) proposal.note = String(data.get("note"));
   if (data.has("aliases")) proposal.aliasesText = String(data.get("aliases"));
   if (data.has("count")) proposal.count = parseCountField(data);
+  if (data.has("minCount")) proposal.minCount = parseCountField(data);
+  if (data.has("expiryDate")) proposal.expiryDate = String(data.get("expiryDate") || "");
+  if (data.has("value")) proposal.valuePence = parseMoneyToPence(String(data.get("value") || ""));
+  if (data.has("lentTo")) proposal.lentTo = String(data.get("lentTo") || "");
+  if (data.has("lentReturn")) proposal.lentReturn = String(data.get("lentReturn") || "");
 }
 
 function stockField(selected, count = null) {
@@ -5137,6 +5270,104 @@ function stockField(selected, count = null) {
   <label class="inv-count-label">How many <span class="optional">optional count</span>
     <input type="number" name="count" class="inv-count" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 3" value="${esc(countVal)}" />
   </label></fieldset>`;
+}
+
+function inventoryExtraFields(item) {
+  const min = item?.minCount != null ? String(item.minCount) : "";
+  const expiry = item?.expiryDate || "";
+  const value = item?.valuePence != null ? moneyFieldValue(item.valuePence) : "";
+  const lent = item?.lentTo || "";
+  const lentReturn = item?.lentReturn || "";
+  return `<fieldset class="inv-extra"><legend>Details</legend>
+    <label>Low when at or below <span class="optional">optional — default 5</span>
+      <input type="number" name="minCount" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 2" value="${esc(min)}" />
+    </label>
+    <label>Expiry <span class="optional">optional</span>
+      <input type="date" name="expiryDate" value="${esc(expiry)}" />
+    </label>
+  <label>Value ${moneyControl({ name: "value", value, placeholder: "0.00" })}</label>
+    <label>Lent to <span class="optional">optional</span>
+      <input name="lentTo" maxlength="60" value="${esc(lent)}" autocomplete="off" autocapitalize="words" />
+    </label>
+    <label>Return by <span class="optional">optional</span>
+      <input type="date" name="lentReturn" value="${esc(lentReturn)}" />
+    </label>
+  </fieldset>`;
+}
+
+function inventoryValueSummaryMarkup() {
+  const { householdPence, byRoom } = inventoryValueTotals(inventory);
+  const singleRoom = byRoom.length === 1
+    ? ` · ${esc(byRoom[0].label)} ${formatMoney(byRoom[0].pence)}`
+    : "";
+  const total = householdPence
+    ? `<p class="helper inv-value-summary">Total value <strong>${formatMoney(householdPence)}</strong>${singleRoom}</p>`
+    : "";
+  let breakdown = "";
+  if (householdPence && byRoom.length === 2) {
+    const line = byRoom.map((row) => `${esc(row.label)} ${formatMoney(row.pence)}`).join(" · ");
+    breakdown = `<p class="helper inv-value-rooms">${line}</p>`;
+  } else if (householdPence && byRoom.length > 2) {
+    const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
+    breakdown = `<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
+  }
+  return `${total}${breakdown}<p class="helper inv-actions-row"><button type="button" class="secondary inv-insurance-btn" data-action="inv-insurance-print">Insurance report</button></p>`;
+}
+
+function openInsurancePrintReport() {
+  if (!inventoryReady()) return;
+  const html = buildInsuranceReportHtml(inventory, inventoryMedia);
+  const win = window.open("", "_blank", "noopener");
+  if (!win) {
+    showToast("Allow pop-ups to print the report.");
+    return;
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  win.onload = () => {
+    try { win.print(); } catch { /* print blocked */ }
+  };
+}
+
+function inventoryPhotoField(item) {
+  const pending = modal?.pendingPhoto;
+  const photoId = pending?.id || item?.photoId;
+  const src = pending
+    ? mediaDataUrl({ mime: pending.mime, data: pending.data })
+    : inventoryMediaThumbSrc(photoId);
+  return `<div class="inv-photo-field">
+    <label>Photo <span class="optional">optional</span>
+      <input type="file" accept="image/*" data-action="inv-photo-pick" />
+    </label>
+    ${src ? `<img class="inv-thumb" src="${src}" alt="" loading="lazy" width="72" height="72" />` : ""}
+    ${photoId ? `<button type="button" class="text-button" data-action="inv-photo-clear">Remove photo</button>` : ""}
+  </div>`;
+}
+
+function commitInventoryPhoto(compressed, itemId) {
+  if (!compressed?.id || !itemId) return;
+  const at = new Date().toISOString();
+  inventoryMedia = {
+    ...inventoryMedia,
+    blobs: {
+      ...inventoryMedia.blobs,
+      [compressed.id]: {
+        mime: compressed.mime,
+        w: compressed.w,
+        h: compressed.h,
+        data: compressed.data,
+        at,
+      },
+    },
+  };
+  changeInventory(() => {
+    const item = inventoryItem(itemId);
+    if (item) item.photoId = compressed.id;
+  });
+  mediaQueue.schedule();
+  cacheOfflineInventorySnapshot();
 }
 
 function manualItemLocationFields(item, proposal = {}) {
@@ -5185,6 +5416,13 @@ function manualLocationChangeFromForm(data, item) {
 
 function parseCountField(data) {
   const raw = data.get("count");
+  if (raw === "" || raw == null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.round(n))) : null;
+}
+
+function parseNamedCountField(data, name) {
+  const raw = data.get(name);
   if (raw === "" || raw == null) return null;
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.round(n))) : null;
@@ -5316,6 +5554,8 @@ function inventoryItemForm() {
     <label>Also called <span class="optional">optional, commas between</span><input name="aliases" maxlength="200" value="${esc(p.aliasesText ?? (item?.aliases || []).join(", "))}" placeholder="e.g. hooks, hanging hooks" autocomplete="off" /></label>
     ${manualItemLocationFields(item, p)}
     ${stockField(p.stock, p.count ?? item?.count)}
+    ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence, lentTo: p.lentTo ?? item?.lentTo, lentReturn: p.lentReturn ?? item?.lentReturn })}
+    ${inventoryPhotoField(item)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
     <p class="form-error" id="form-error"></p>
@@ -5446,11 +5686,16 @@ function openInventoryItem(id, name = "") {
         location: item.location,
         stock: item.stock,
         count: item.count,
+        minCount: item.minCount,
+        expiryDate: item.expiryDate,
+        valuePence: item.valuePence,
+        lentTo: item.lentTo,
+        lentReturn: item.lentReturn,
         note: item.note,
         placeId: item.placeId,
         containerId: item.containerId,
       }
-      : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", stock: "plenty", count: null, note: "" },
+      : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", stock: "plenty", count: null, minCount: null, note: "" },
   };
   renderModal();
 }
@@ -5578,16 +5823,36 @@ function saveInventoryItem(event) {
   const data = new FormData(event.target);
   const loc = manualLocationChangeFromForm(data, p.itemId ? inventoryItem(p.itemId) : null);
   const editing = Boolean(p.itemId);
+  const pendingPhoto = modal.pendingPhoto;
+  const existing = editing ? inventoryItem(p.itemId) : null;
+  const clearPhoto = Boolean(modal.clearPhoto);
+  const photoId = clearPhoto ? null : (pendingPhoto?.id || existing?.photoId || null);
   saveInventoryChange({
     itemId: editing ? p.itemId : null,
     name: p.name,
     stock: p.stock,
     count: parseCountField(data) ?? p.count,
+    minCount: parseNamedCountField(data, "minCount"),
+    expiryDate: String(data.get("expiryDate") || ""),
+    valuePence: parseMoneyToPence(String(data.get("value") || "")),
+    lentTo: String(data.get("lentTo") || ""),
+    lentReturn: String(data.get("lentReturn") || ""),
+    photoId,
     note: p.note,
     aliases: String(p.aliasesText || "").split(",").map((alias) => alias.trim()).filter(Boolean),
     forceNew: !editing,
     ...loc,
   }, editing ? "Saved" : "Added");
+  const itemId = editing ? p.itemId : lastInventoryItemId;
+  if (clearPhoto && existing?.photoId) {
+    const oldId = existing.photoId;
+    if (inventoryMedia.blobs?.[oldId]) {
+      const { [oldId]: dropped, ...rest } = inventoryMedia.blobs;
+      inventoryMedia = { ...inventoryMedia, blobs: rest };
+      mediaQueue.schedule();
+    }
+  }
+  if (pendingPhoto && itemId) commitInventoryPhoto(pendingPhoto, itemId);
 }
 
 function removeInventoryItem(id) {
@@ -5722,6 +5987,18 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-edit") { event.preventDefault(); stopListening(); openInventoryItem(id); }
   if (action === "inv-view") { inventoryView = id === "shop" ? "shop" : "items"; render(); }
   if (action === "inv-reload") loadInventory().then(render);
+  if (action === "inv-insurance-print") {
+    event.preventDefault();
+    openInsurancePrintReport();
+  }
+  if (action === "inv-photo-clear") {
+    event.preventDefault();
+    if (modal?.kind === "inv-item") {
+      modal.pendingPhoto = null;
+      modal.clearPhoto = true;
+      renderModal();
+    }
+  }
   if (action === "inv-undo") { event.preventDefault(); undoInventory(); }
   if (action === "inv-share-list") shareShoppingList();
   if (action === "inv-unified-mic") {
@@ -5759,6 +6036,19 @@ function handleInventoryClick(action, target, event) {
     resetInlineInventoryUpdate({ keepDraft: true });
     render();
     focusInvQuickInput();
+  }
+  if (action === "inv-return-lent" && id) {
+    event.preventDefault();
+    const item = inventoryItem(id);
+    if (!item?.lentTo) return;
+    const label = item.lentTo;
+    changeInventory(() => {
+      const row = inventoryItem(id);
+      if (row) clearItemLending(row);
+    });
+    render();
+    showToast(`${item.name} returned from ${label}`);
+    inventoryQueue.schedule();
   }
   if (action === "inv-dup-merge-open" && id && extra) {
     event.preventDefault();
@@ -5907,5 +6197,9 @@ document.addEventListener("change", (event) => {
     if (newInput) newInput.hidden = pick !== "__new__";
   }
 });
+
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register(new URL("./tab-sw.js", import.meta.url), { scope: "./" }).catch(() => {});
+}
 
 bootApp();

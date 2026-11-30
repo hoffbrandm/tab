@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --ink: #18201e;
   --muted: #4f5753;
   --canvas: #f6f5f2;
@@ -26,6 +27,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --ink: #f5f5f2;
     --muted: #b0b3ad;
     --canvas: #121413;
@@ -572,7 +574,21 @@ input, select {
   color: var(--ink);
   font-size: 16px;
 }
-select { appearance: auto; }
+select {
+  color-scheme: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--field-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%2353605a' d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+  padding-right: 36px;
+}
+@media (prefers-color-scheme: dark) {
+  select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%23b0b3ad' d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+  }
+}
 .optional { color: var(--muted); font-weight: 500; }
 
 .money-input {
@@ -1726,12 +1742,20 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   flex: 1 1 auto;
   min-width: 0;
   min-height: 44px;
-  border: 1px solid #d7d6d0;
+  border: 1px solid var(--field-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--field-bg);
+  color: var(--ink);
   padding: 10px 13px;
   font-size: 16px;
   font-weight: 500;
+  color-scheme: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.inv-quick-update-row input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 .inv-add-submit,
 .inv-quick-send {
@@ -1954,12 +1978,14 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   flex: 1 1 auto;
   min-width: 0;
   min-height: 44px;
-  border: 1px solid #d7d6d0;
+  border: 1px solid var(--field-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--field-bg);
+  color: var(--ink);
   padding: 10px 13px;
   font-size: 16px;
   font-weight: 500;
+  color-scheme: inherit;
   -webkit-appearance: none;
   appearance: none;
 }
@@ -1971,9 +1997,9 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   flex: none;
   width: 51px;
   height: 51px;
-  border: 1px solid #d7d6d0;
+  border: 1px solid var(--field-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--field-bg);
   color: var(--ink);
   display: grid;
   place-items: center;
@@ -2225,6 +2251,95 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   font-size: 0.84rem;
   line-height: 1.35;
 }
+.inv-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 750;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.inv-badge-expiry { background: #f5e6c8; color: #6b4e12; }
+.inv-badge-lent { background: #e0e8f0; color: #2a4559; }
+.inv-badge-value { background: #e8f0ec; color: #24594a; }
+.inv-value-summary { margin: 6px 0 4px; }
+.inv-value-rooms {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+}
+.inv-value-rooms summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink);
+}
+.inv-value-room-list {
+  margin: 6px 0 0;
+  padding-left: 1.1rem;
+  line-height: 1.5;
+}
+.inv-photo-field { display: grid; gap: 8px; margin: 8px 0 4px; }
+.inv-thumb,
+.inv-row-thumb {
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--field-bg, #eee);
+  flex-shrink: 0;
+}
+.inv-row-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+}
+.inv-thumb { width: 72px; height: 72px; }
+.inv-row-photo-placeholder {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  border: 1px dashed var(--field-border);
+  background: var(--surface-raised);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.line-main.inv-item-row,
+button.inv-item-row.line-main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.inv-actions-row { margin: 4px 0 10px; }
+.inv-insurance-btn {
+  width: 100%;
+  max-width: 22rem;
+  min-height: 44px;
+}
+.inv-offline-note {
+  background: var(--emphasis-bg);
+  color: var(--emphasis-fg);
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  .inv-insurance-btn.secondary {
+    background: var(--emphasis-bg);
+    color: var(--emphasis-fg);
+    border-color: var(--line);
+  }
+  .inv-badge-expiry { background: #3a3018; color: #f0d59a; }
+  .inv-badge-lent { background: #24303a; color: #b8d4e8; }
+  .inv-badge-value { background: #1e3a32; color: #b8ead8; }
+}
+.swipe-return {
+  background: var(--emphasis-bg);
+  color: var(--emphasis-fg);
+  border: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  font-weight: 750;
+  border-radius: 12px;
+}
 .inv-actions .inv-settings-link {
   margin: 0;
   align-self: center;
@@ -2284,7 +2399,9 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   font-size: 1rem;
   padding: 8px 12px;
   border-radius: 12px;
-  border: 1px solid #d7d6d0;
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
+  color: var(--ink);
 }
 .inv-unplaced-new {
   flex: 1 1 140px;

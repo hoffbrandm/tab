@@ -25,6 +25,17 @@ import {
   parseNotDuplicates,
   recordNotDuplicate,
 } from "./inventory-duplicates.js";
+import {
+  applyExtendedItemFields,
+  itemsExpiringSoon,
+  itemsLent,
+  inventoryValueTotals,
+  parseExpiryDate,
+  parseMinCount,
+  parsePhotoId,
+  parseValuePence,
+  shoppingListFromItems,
+} from "./inventory-extended.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
 import { cleanupItemNames, extractQuantityCount, stripQuantityPhrasesFromName } from "./inventory-name-cleanup.js";
 import {
@@ -62,6 +73,25 @@ export {
   recordNotDuplicate,
 } from "./inventory-duplicates.js";
 export { itemQualifierConflict } from "./inventory-model-tokens.js";
+export {
+  applyExtendedItemFields,
+  clearItemLending,
+  daysUntilExpiry,
+  DEFAULT_LOW_COUNT_THRESHOLD,
+  itemExpiringSoon,
+  itemLowThreshold,
+  itemNeedsBuying,
+  itemsExpiringSoon,
+  itemsLent,
+  inventoryValueTotals,
+  parseExpiryDate,
+  parseLentReturn,
+  parseLentTo,
+  parseMinCount,
+  parsePhotoId,
+  parseValuePence,
+  shoppingListFromItems,
+} from "./inventory-extended.js";
 
 export const INVENTORY_FILENAME = "inventory.json";
 export const STOCK_LEVELS = ["plenty", "low", "out"];
@@ -151,7 +181,13 @@ export function parseInventory(raw) {
         }))
         .slice(0, HISTORY_LIMIT),
       count: Number.isFinite(item.count) ? Math.max(0, Math.min(9999, Math.round(item.count))) : null,
+      minCount: parseMinCount(item.minCount),
+      expiryDate: parseExpiryDate(item.expiryDate),
+      valuePence: parseValuePence(item.valuePence),
+      lentTo: null,
+      lentReturn: null,
     });
+    applyExtendedItemFields(out.items[out.items.length - 1], item);
   }
   const tombstones = new Map();
   for (const entry of Array.isArray(raw.deleted) ? raw.deleted : []) {
@@ -178,6 +214,7 @@ export function parseInventory(raw) {
       legacyLocation: cleanString(row.legacyLocation, 160),
       createdAt: isoOr(row.createdAt, epoch),
       updatedAt: isoOr(row.updatedAt, epoch),
+      photoId: parsePhotoId(row.photoId),
     }))
     : [];
   out.notDuplicates = parseNotDuplicates(raw.notDuplicates);
@@ -246,6 +283,7 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     if (Array.isArray(change.aliases)) aliases = change.aliases;
     if (change.learnAlias) aliases = addMishearAlias(existing, change.learnAlias, existing.name);
     if (Array.isArray(aliases)) existing.aliases = aliases.map((alias) => cleanString(alias, 60)).filter(Boolean).slice(0, 10);
+    applyExtendedItemFields(existing, change);
     existing.updatedAt = at;
     existing.history = [{ at, location: existing.location, stock: existing.stock }, ...(existing.history || [])].slice(0, HISTORY_LIMIT);
     syncItemLocationFields(inventory);
@@ -271,7 +309,14 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     createdAt: at,
     updatedAt: at,
     history: [{ at, location: "", stock }],
+    minCount: null,
+    expiryDate: null,
+    valuePence: null,
+    lentTo: null,
+    lentReturn: null,
+    photoId: null,
   };
+  applyExtendedItemFields(item, change);
   applyChangeLocation(inventory, change, item, at);
   item.history[0].location = item.location;
   items.push(item);
@@ -302,10 +347,7 @@ export function restoreItem(inventory, item, before = null) {
 }
 
 export function shoppingList(inventory) {
-  const rank = { out: 0, low: 1 };
-  return inventory.items
-    .filter((item) => item.stock === "low" || item.stock === "out")
-    .sort((a, b) => rank[a.stock] - rank[b.stock] || a.name.localeCompare(b.name));
+  return shoppingListFromItems(inventory?.items || []);
 }
 
 /** Place names (rooms/areas), most recently used first. */
