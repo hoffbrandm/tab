@@ -4726,8 +4726,8 @@ function inventoryLocationsForm() {
         <span class="helper">${inventoryCountLabel(n, "item", "items")}</span>
       </button>
       <div class="inv-loc-row-actions">
-        <button type="button" class="secondary inv-loc-btn" data-action="inv-edit-container" data-id="${esc(c.id)}">Rename</button>
-        <button type="button" class="secondary inv-loc-btn" data-action="inv-delete-container" data-id="${esc(c.id)}">Delete</button>
+        <button type="button" class="secondary inv-loc-btn inv-loc-btn-sm" data-action="inv-edit-container" data-id="${esc(c.id)}">Rename</button>
+        <button type="button" class="inv-loc-btn inv-loc-btn-sm inv-loc-danger" data-action="inv-delete-container" data-id="${esc(c.id)}">Delete</button>
       </div>
     </li>`;
   };
@@ -4745,8 +4745,8 @@ function inventoryLocationsForm() {
             <span class="inv-loc-card-count">${inventoryCountLabel(itemN, "item", "items")}</span>
           </button>
           <div class="inv-loc-card-actions">
-            <button type="button" class="secondary inv-loc-btn" data-action="inv-edit-place" data-id="${esc(place.id)}">Rename</button>
-            <button type="button" class="secondary inv-loc-btn" data-action="inv-delete-place" data-id="${esc(place.id)}">Delete</button>
+            <button type="button" class="secondary inv-loc-btn inv-loc-btn-sm" data-action="inv-edit-place" data-id="${esc(place.id)}">Rename</button>
+            <button type="button" class="inv-loc-btn inv-loc-btn-sm inv-loc-danger" data-action="inv-delete-place" data-id="${esc(place.id)}">Delete</button>
           </div>
         </header>
         ${kids.length ? `<ul class="inv-loc-box-list">${kids.map(boxRow).join("")}</ul>` : `<p class="helper inv-loc-empty">No boxes yet.</p>`}
@@ -4765,11 +4765,15 @@ function inventoryRowPhotoViewForm() {
   const item = inventoryItem(modal.itemId);
   if (!item?.photoId) return "";
   const src = inventoryMediaThumbSrc(item.photoId);
-  return `<div id="inv-row-photo-view">${modalHead(item.name)}
-    <img class="inv-photo-lightbox" src="${esc(src)}" alt="" width="320" height="320" />
-    <div class="confirm-actions">
-      <button type="button" class="secondary inv-loc-btn" data-action="inv-row-photo-replace" data-id="${esc(item.id)}">Replace</button>
-      <button type="button" class="danger inv-loc-btn" data-action="inv-row-photo-remove" data-id="${esc(item.id)}">Remove</button>
+  return `<div id="inv-row-photo-view" class="inv-photo-sheet" data-sheet-enhanced="1">${modalHead(item.name)}
+    <div class="sheet-scroll">
+      <img class="inv-photo-lightbox" src="${esc(src)}" alt="" width="320" height="320" />
+    </div>
+    <div class="sheet-save-bar" role="group" aria-label="Photo actions">
+      <div class="confirm-actions">
+        <button type="button" class="secondary" data-action="inv-row-photo-replace" data-id="${esc(item.id)}">Replace</button>
+        <button type="button" class="inv-loc-danger inv-loc-btn inv-loc-btn-sm" data-action="inv-row-photo-remove" data-id="${esc(item.id)}">Remove</button>
+      </div>
     </div>
   </div>`;
 }
@@ -5420,7 +5424,7 @@ function manualItemLocationFields(item, proposal = {}) {
   }).join("")}
         <option value="__new__"${containerId === "__new__" ? " selected" : ""}>+ New box</option>
       </select>
-      <input type="text" name="newContainer" maxlength="80" class="inv-manual-new" data-new-for="container" placeholder="Box name"${showNewBox ? "" : " hidden"} />
+      <input type="text" name="newContainer" maxlength="80" class="inv-manual-new${showNewBox ? "" : " inv-is-hidden"}" data-new-for="container" placeholder="Box name"${showNewBox ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
     </label>
     <label>Room
       <select name="placeId" data-action="inv-manual-place">
@@ -5428,7 +5432,7 @@ function manualItemLocationFields(item, proposal = {}) {
         ${places.map((place) => `<option value="${esc(place.id)}"${placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
         <option value="__new__"${placeId === "__new__" ? " selected" : ""}>+ New room</option>
       </select>
-      <input type="text" name="newPlace" maxlength="80" class="inv-manual-new" data-new-for="place" placeholder="Room name"${showNewPlace ? "" : " hidden"} />
+      <input type="text" name="newPlace" maxlength="80" class="inv-manual-new${showNewPlace ? "" : " inv-is-hidden"}" data-new-for="place" placeholder="Room name"${showNewPlace ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
     </label>
   </fieldset>`;
 }
@@ -5455,7 +5459,7 @@ function temporaryLocationFields(item, proposal = {}) {
   }).join("")}
         <option value="__new__"${awayContainerId === "__new__" ? " selected" : ""}>+ New box</option>
       </select>
-      <input type="text" name="newAwayContainer" maxlength="80" class="inv-manual-new" data-new-for="away-container" placeholder="Box name"${showNewBox ? "" : " hidden"} />
+      <input type="text" name="newAwayContainer" maxlength="80" class="inv-manual-new${showNewBox ? "" : " inv-is-hidden"}" data-new-for="away-container" placeholder="Box name"${showNewBox ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
     </label>
     <label>Room
       <select name="awayPlaceId" data-action="inv-away-place">
@@ -5463,7 +5467,7 @@ function temporaryLocationFields(item, proposal = {}) {
         ${places.map((place) => `<option value="${esc(place.id)}"${awayPlaceId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
         <option value="__new__"${awayPlaceId === "__new__" ? " selected" : ""}>+ New room</option>
       </select>
-      <input type="text" name="newAwayPlace" maxlength="80" class="inv-manual-new" data-new-for="away-place" placeholder="Room name"${showNewPlace ? "" : " hidden"} />
+      <input type="text" name="newAwayPlace" maxlength="80" class="inv-manual-new${showNewPlace ? "" : " inv-is-hidden"}" data-new-for="away-place" placeholder="Room name"${showNewPlace ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
     </label>
   </fieldset>`;
 }
@@ -6346,7 +6350,16 @@ document.addEventListener("change", (event) => {
     const which = action === "inv-manual-place" ? "place" : "container";
     const pick = String(target.value || "");
     const newInput = form.querySelector(`[data-new-for="${which}"]`);
-    if (newInput) newInput.hidden = pick !== "__new__";
+    if (newInput) {
+      const hide = pick !== "__new__";
+      newInput.hidden = hide;
+      newInput.classList.toggle("inv-is-hidden", hide);
+      if (hide) newInput.setAttribute("tabindex", "-1");
+      else {
+        newInput.removeAttribute("tabindex");
+        newInput.removeAttribute("aria-hidden");
+      }
+    }
     if (action === "inv-manual-container" && pick && pick !== "__new__") {
       const box = findContainer(inventory, pick);
       const placeSelect = form.querySelector('[name="placeId"]');
@@ -6359,7 +6372,16 @@ document.addEventListener("change", (event) => {
     const which = action === "inv-away-place" ? "away-place" : "away-container";
     const pick = String(target.value || "");
     const newInput = form.querySelector(`[data-new-for="${which}"]`);
-    if (newInput) newInput.hidden = pick !== "__new__";
+    if (newInput) {
+      const hide = pick !== "__new__";
+      newInput.hidden = hide;
+      newInput.classList.toggle("inv-is-hidden", hide);
+      if (hide) newInput.setAttribute("tabindex", "-1");
+      else {
+        newInput.removeAttribute("tabindex");
+        newInput.removeAttribute("aria-hidden");
+      }
+    }
     if (action === "inv-away-container" && pick && pick !== "__new__") {
       const box = findContainer(inventory, pick);
       const placeSelect = form.querySelector('[name="awayPlaceId"]');

@@ -6,7 +6,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { DUP_SUGGESTIONS_SEED } from "./inventory-dup-suggestions-seed.mjs";
-import { auditPageContrast, contrastRatio } from "./theme-contrast-lib.mjs";
+import { auditModalContrast, auditPageContrast, contrastRatio } from "./theme-contrast-lib.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const artifacts = join(root, "test-artifacts");
@@ -78,6 +78,11 @@ test("inventory duplicate UI viewport screenshots + contrast (light, dark, Noir)
     try {
       await openInventory(page, port);
       await auditPageContrast(page, `dup cards ${mode}`);
+      await page.locator('button.inv-dup-mini', { hasText: "Small picture hook" }).first().click();
+      await page.waitForSelector("#inv-item-form");
+      await auditModalContrast(page, `dup edit ${mode}`);
+      await page.locator('button.close[data-action="close-modal"]').click();
+      await page.waitForSelector("#inv-item-form", { state: "hidden" });
       const dockBox = await page.locator(".dock").boundingBox();
       const vp = page.viewportSize();
       assert.ok(dockBox.y + dockBox.height >= vp.height - 4, "dock pinned to viewport bottom");
@@ -145,6 +150,9 @@ for (const mode of ["light", "dark"]) {
       await page.waitForSelector(".inv-near-dup[open]", { timeout: 10000 });
       const yAfter = await page.evaluate(() => window.scrollY);
       assert.ok(Math.abs(yAfter - scrollY) < 80, "scroll position roughly preserved");
+      await page.waitForSelector("#toast.show", { timeout: 5000 });
+      await auditModalContrast(page, `dup after save toast ${mode}`);
+      await page.screenshot({ path: join(shotDir, `inventory-dup-toast-390-${mode}.png`), fullPage: false });
       await page.screenshot({ path: join(shotDir, `inventory-dup-after-save-390-${mode}.png`), fullPage: false });
     } finally {
       await browser.close();

@@ -4,7 +4,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
-import { auditPageContrast } from "./theme-contrast-lib.mjs";
+import { auditModalContrast, auditPageContrast } from "./theme-contrast-lib.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const shotDir = "/opt/cursor/artifacts";
@@ -140,21 +140,24 @@ test("UX round 2 WebKit screenshots light and dark (390 and 420)", async () => {
 
       await page.locator('button[data-action="inv-edit"]', { hasText: "Torque wrench" }).click();
       await page.waitForSelector("#inv-item-form");
+      await auditModalContrast(page, `edit item ${mode} ${suffix}`);
       await page.screenshot({ path: join(shotDir, `inventory-ux-edit-default-${suffix}-${mode}.png`), fullPage: false });
       await page.locator('select[name="containerId"]').selectOption("__new__");
-      await page.waitForSelector('input[name="newContainer"]:not([hidden])');
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('input[name="newContainer"]')).display !== "none");
       await page.screenshot({ path: join(shotDir, `inventory-ux-edit-new-box-${suffix}-${mode}.png`), fullPage: false });
       await page.locator('button.close[data-action="close-modal"]').click();
       await page.waitForSelector("#inv-item-form", { state: "hidden", timeout: 10000 });
 
       await page.getByRole("button", { name: /Rooms.*boxes/i }).click();
       await page.waitForSelector(".inv-loc-card");
+      await auditModalContrast(page, `rooms sheet ${mode} ${suffix}`);
       await page.screenshot({ path: join(shotDir, `inventory-ux-rooms-${suffix}-${mode}.png`), fullPage: false });
       await page.locator('[data-action="modal-close"]').click();
       await page.waitForSelector("#inv-locations-form", { state: "hidden", timeout: 10000 });
 
       await page.locator('[data-action="inv-row-photo-view"]').first().click();
       await page.waitForSelector(".inv-photo-lightbox", { timeout: 10000 });
+      await auditModalContrast(page, `photo view ${mode} ${suffix}`);
       await page.screenshot({ path: join(shotDir, `inventory-ux-photo-view-${suffix}-${mode}.png`), fullPage: false });
       await page.locator('button.close[data-action="close-modal"]').click();
     } finally {
