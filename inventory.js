@@ -26,7 +26,9 @@ import {
   recordNotDuplicate,
 } from "./inventory-duplicates.js";
 import {
+  applyAwayLocationChange,
   applyExtendedItemFields,
+  awaySearchText,
   itemsExpiringSoon,
   itemsLent,
   inventoryValueTotals,
@@ -75,12 +77,17 @@ export {
 export { itemQualifierConflict } from "./inventory-model-tokens.js";
 export {
   applyExtendedItemFields,
+  awayDisplayLabel,
+  awaySearchText,
+  clearItemAway,
   clearItemLending,
   daysUntilExpiry,
   DEFAULT_LOW_COUNT_THRESHOLD,
   itemExpiringSoon,
   itemLowThreshold,
   itemNeedsBuying,
+  itemIsAway,
+  itemsAway,
   itemsExpiringSoon,
   itemsLent,
   inventoryValueTotals,
@@ -284,6 +291,10 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     if (change.learnAlias) aliases = addMishearAlias(existing, change.learnAlias, existing.name);
     if (Array.isArray(aliases)) existing.aliases = aliases.map((alias) => cleanString(alias, 60)).filter(Boolean).slice(0, 10);
     applyExtendedItemFields(existing, change);
+    if (change.clearAway || change.awayContainerId || change.awayPlaceId
+        || change.awayContainerName || change.awayPlaceName) {
+      applyAwayLocationChange(inventory, existing, change, at);
+    }
     existing.updatedAt = at;
     existing.history = [{ at, location: existing.location, stock: existing.stock }, ...(existing.history || [])].slice(0, HISTORY_LIMIT);
     syncItemLocationFields(inventory);
@@ -317,6 +328,10 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     photoId: null,
   };
   applyExtendedItemFields(item, change);
+  if (change.clearAway || change.awayContainerId || change.awayPlaceId
+      || change.awayContainerName || change.awayPlaceName) {
+    applyAwayLocationChange(inventory, item, change, at);
+  }
   applyChangeLocation(inventory, change, item, at);
   item.history[0].location = item.location;
   items.push(item);
@@ -950,7 +965,16 @@ export function searchItems(inventory, parsed, { semantic = null } = {}) {
     return {
       mode: "place",
       results: items
-        .map((item) => ({ item, score: Math.max(phraseScore(want, locationTokens(item.location)), phraseScore(want, tokens(item.location.split("›").pop() || ""))) }))
+        .map((item) => {
+          const away = awaySearchText(inventory, item);
+          const score = Math.max(
+            phraseScore(want, locationTokens(item.location)),
+            phraseScore(want, tokens(item.location.split("›").pop() || "")),
+            away ? phraseScore(want, locationTokens(away)) : 0,
+            away ? phraseScore(want, tokens(away.split("›").pop() || "")) : 0,
+          );
+          return { item, score };
+        })
         .filter((row) => row.score >= 0.6)
         .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name)),
     };
@@ -967,9 +991,15 @@ export function searchItems(inventory, parsed, { semantic = null } = {}) {
       for (const name of nameTokens) concept = Math.max(concept, phraseScore(extraTokens, name) * 0.75);
     }
     const noteScore = item.note ? phraseScore(q, tokens(item.note)) * 0.5 : 0;
-    const placeScore = phraseScore(q, locationTokens(item.location)) * 0.45;
+    const awayText = awaySearchText(inventory, item);
+    const placeScore = Math.max(
+      phraseScore(q, locationTokens(item.location)),
+      awayText ? phraseScore(q, locationTokens(awayText)) : 0,
+      awayText ? phraseScore(q, tokens(awayText)) : 0,
+    ) * 0.45;
+    const awayScore = awayText ? phraseScore(q, tokens(awayText)) * 0.65 : 0;
     const sem = semantic?.get?.(item.id) ?? 0;
-    const score = Math.max(lexical, concept, noteScore, placeScore, sem * 0.85);
+    const score = Math.max(lexical, concept, noteScore, placeScore, awayScore, sem * 0.85);
     return { item, score, exact, why: score === lexical ? "name" : score === concept ? "use" : score === sem * 0.85 ? "meaning" : score === placeScore ? "place" : "note" };
   }).filter((row) => row.score >= 0.4).sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
   return { mode: "items", results: scored.slice(0, 8) };

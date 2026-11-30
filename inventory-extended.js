@@ -3,7 +3,7 @@
  * Synthetic test data only in tests — no real household fixtures.
  */
 
-import { findPlace } from "./inventory-places.js";
+import { ensureContainer, ensurePlace, findContainer, findPlace } from "./inventory-places.js";
 
 /** Default when minCount is unset — matches legacy LOW_STOCK_COUNT_THRESHOLD. */
 export const DEFAULT_LOW_COUNT_THRESHOLD = 5;
@@ -51,6 +51,20 @@ export function parsePhotoId(raw) {
   return /^ph-[\w-]+$/.test(id) ? id : null;
 }
 
+function parseRefId(raw) {
+  const id = String(raw ?? "").trim();
+  if (!id || id === "__new__") return null;
+  return id.length <= 80 ? id : null;
+}
+
+export function parseAwayPlaceId(raw) {
+  return parseRefId(raw);
+}
+
+export function parseAwayContainerId(raw) {
+  return parseRefId(raw);
+}
+
 /** Apply extended fields from a raw item or change payload onto a model item. */
 export function applyExtendedItemFields(item, source = {}) {
   if (source.minCount !== undefined) item.minCount = parseMinCount(source.minCount);
@@ -69,6 +83,10 @@ export function applyExtendedItemFields(item, source = {}) {
   if ("valuePence" in source && (source.valuePence === null || source.valuePence === "")) item.valuePence = null;
   if ("photoId" in source) item.photoId = parsePhotoId(source.photoId);
   if (source.photoId === null || source.photoId === "") item.photoId = null;
+  if ("awayPlaceId" in source) item.awayPlaceId = parseAwayPlaceId(source.awayPlaceId);
+  if ("awayContainerId" in source) item.awayContainerId = parseAwayContainerId(source.awayContainerId);
+  if (source.awayPlaceId === "" || source.awayPlaceId === null) item.awayPlaceId = null;
+  if (source.awayContainerId === "" || source.awayContainerId === null) item.awayContainerId = null;
 }
 
 export function itemLowThreshold(item) {
@@ -129,6 +147,79 @@ export function itemsLent(inventory) {
 export function clearItemLending(item) {
   item.lentTo = null;
   item.lentReturn = null;
+}
+
+export function itemIsAway(item) {
+  return Boolean(item?.awayContainerId || item?.awayPlaceId);
+}
+
+export function itemsAway(inventory) {
+  return (inventory?.items || []).filter(itemIsAway)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function clearItemAway(item) {
+  item.awayPlaceId = null;
+  item.awayContainerId = null;
+}
+
+export function awayDisplayLabel(inventory, item) {
+  if (!item) return "";
+  if (item.awayContainerId) {
+    const box = findContainer(inventory, item.awayContainerId);
+    return box?.name || "Box";
+  }
+  if (item.awayPlaceId) {
+    return findPlace(inventory, item.awayPlaceId)?.name || "Room";
+  }
+  return "";
+}
+
+/** Extra location text for search (home location stays on item.location). */
+export function applyAwayLocationChange(inventory, item, change, at) {
+  if (change.clearAway) {
+    clearItemAway(item);
+    return;
+  }
+  if (change.awayContainerId) {
+    item.awayContainerId = change.awayContainerId;
+    item.awayPlaceId = null;
+    return;
+  }
+  if (change.awayContainerName) {
+    let place = change.awayPlaceId ? findPlace(inventory, change.awayPlaceId) : null;
+    if (!place && change.awayPlaceName) place = ensurePlace(inventory, change.awayPlaceName, at);
+    const container = ensureContainer(inventory, {
+      name: change.awayContainerName,
+      placeId: place?.id || null,
+      needsPlace: !place,
+    }, at);
+    item.awayContainerId = container.id;
+    item.awayPlaceId = null;
+    return;
+  }
+  if (change.awayPlaceId) {
+    item.awayPlaceId = change.awayPlaceId;
+    item.awayContainerId = null;
+    return;
+  }
+  if (change.awayPlaceName) {
+    const place = ensurePlace(inventory, change.awayPlaceName, at);
+    item.awayPlaceId = place.id;
+    item.awayContainerId = null;
+  }
+}
+
+export function awaySearchText(inventory, item) {
+  if (!itemIsAway(item)) return "";
+  const box = item.awayContainerId ? findContainer(inventory, item.awayContainerId) : null;
+  const room = item.awayPlaceId
+    ? findPlace(inventory, item.awayPlaceId)
+    : (box?.placeId ? findPlace(inventory, box.placeId) : null);
+  if (room && box) return `${room.name} › ${box.name}`;
+  if (box) return box.name;
+  if (room) return room.name;
+  return "";
 }
 
 export function inventoryValueTotals(inventory) {

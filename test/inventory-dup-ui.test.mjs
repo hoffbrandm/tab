@@ -6,7 +6,13 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { DUP_SUGGESTIONS_SEED } from "./inventory-dup-suggestions-seed.mjs";
-import { auditPageContrast, contrastRatio } from "./theme-contrast-lib.mjs";
+import {
+  assertInventoryToastContrast,
+  auditModalContrast,
+  auditPageContrast,
+  contrastRatio,
+  waitForInventoryToastReady,
+} from "./theme-contrast-lib.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const artifacts = join(root, "test-artifacts");
@@ -78,6 +84,11 @@ test("inventory duplicate UI viewport screenshots + contrast (light, dark, Noir)
     try {
       await openInventory(page, port);
       await auditPageContrast(page, `dup cards ${mode}`);
+      await page.locator('button.inv-dup-mini', { hasText: "Small picture hook" }).first().click();
+      await page.waitForSelector("#inv-item-form");
+      await auditModalContrast(page, `dup edit ${mode}`);
+      await page.locator('button.close[data-action="close-modal"]').click();
+      await page.waitForSelector("#inv-item-form", { state: "hidden" });
       const dockBox = await page.locator(".dock").boundingBox();
       const vp = page.viewportSize();
       assert.ok(dockBox.y + dockBox.height >= vp.height - 4, "dock pinned to viewport bottom");
@@ -125,3 +136,58 @@ test("inventory duplicate UI viewport screenshots + contrast (light, dark, Noir)
 
   server.close();
 });
+
+for (const mode of ["light", "dark"]) {
+  test(`duplicate section stays open after edit (${mode})`, async () => {
+    mkdirSync(shotDir, { recursive: true });
+    const port = 17790 + Math.floor(Math.random() * 500);
+    const server = await startStaticServer(root, port);
+    const { browser, page } = await webkitPage(mode);
+    try {
+      await openInventory(page, port);
+      const scrollY = await page.evaluate(() => {
+        window.scrollTo(0, 400);
+        return window.scrollY;
+      });
+      await page.locator('button.inv-dup-mini', { hasText: "Small picture hook" }).first().click();
+      await page.waitForSelector("#inv-item-form", { timeout: 10000 });
+      await page.locator('#inv-item-form input[name="name"]').fill("Small picture hook (edited)");
+      await page.locator("#inv-item-form button.primary").click();
+      await page.waitForSelector(".inv-near-dup[open]", { timeout: 10000 });
+      const yAfter = await page.evaluate(() => window.scrollY);
+      assert.ok(Math.abs(yAfter - scrollY) < 80, "scroll position roughly preserved");
+      await waitForInventoryToastReady(page);
+      await assertInventoryToastContrast(page, `dup toast ${mode}`);
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+      await page.waitForFunction(() => {
+        const toast = document.querySelector("#toast.show");
+        const dock = document.querySelector(".dock");
+        if (!toast || !dock) return false;
+        return dock.getBoundingClientRect().top - toast.getBoundingClientRect().bottom >= 8;
+      }, { timeout: 3000 });
+      const toastText = await page.locator("#toast .toast-text").textContent();
+      assert.match(toastText, /^Saved · /);
+      assert.ok(toastText.length < 48, "toast stays one short line");
+      const layout = await page.evaluate(() => {
+        const toast = document.querySelector("#toast.show");
+        const dock = document.querySelector(".dock");
+        const toastRect = toast.getBoundingClientRect();
+        const dockRect = dock.getBoundingClientRect();
+        return {
+          toastBottom: toastRect.bottom,
+          dockTop: dockRect.top,
+          gap: dockRect.top - toastRect.bottom,
+        };
+      });
+      assert.ok(layout.gap >= 6, `toast above dock (gap ${layout.gap}px)`);
+      await auditPageContrast(page, `dup after save toast ${mode}`);
+      await page.screenshot({ path: join(shotDir, `inventory-dup-toast-390-${mode}.png`), fullPage: false });
+      await page.screenshot({ path: join(shotDir, `inventory-dup-after-save-390-${mode}.png`), fullPage: false });
+    } finally {
+      await browser.close();
+    }
+    server.close();
+  });
+}

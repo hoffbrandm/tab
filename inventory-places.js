@@ -740,14 +740,20 @@ export function mergePlacesAndContainers(local, remote, tombstones = new Map()) 
   };
 }
 
+function itemInPlace(inventory, item, placeId, containerId) {
+  if (containerId) {
+    return item.containerId === containerId || item.awayContainerId === containerId;
+  }
+  if (!placeId) return true;
+  if (item.placeId === placeId || item.awayPlaceId === placeId) return true;
+  const home = item.containerId ? findContainer(inventory, item.containerId) : null;
+  if (home?.placeId === placeId) return true;
+  const away = item.awayContainerId ? findContainer(inventory, item.awayContainerId) : null;
+  return away?.placeId === placeId;
+}
+
 export function itemsInPlace(inventory, placeId, containerId) {
-  return (inventory.items || []).filter((item) => {
-    if (containerId) return item.containerId === containerId;
-    if (!placeId) return true;
-    if (item.placeId === placeId) return true;
-    const c = item.containerId ? findContainer(inventory, item.containerId) : null;
-    return c?.placeId === placeId;
-  });
+  return (inventory.items || []).filter((item) => itemInPlace(inventory, item, placeId, containerId));
 }
 
 export function countItemsForPlace(inventory, placeId) {
