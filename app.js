@@ -152,6 +152,12 @@ import {
   removeItem,
   restoreItem,
   searchItems,
+  clearItemLending,
+  daysUntilExpiry,
+  itemExpiringSoon,
+  itemsExpiringSoon,
+  itemsLent,
+  inventoryValueTotals,
   shoppingList,
   splitSearchResults,
   STOCK_LABELS,
@@ -219,11 +225,12 @@ let inventoryView = "items";
 let inventoryBrowse = { filter: "" };
 
 function parseLocationFilter(filter) {
-  if (!filter) return { placeId: "", containerId: "" };
+  if (!filter) return { placeId: "", containerId: "", view: "" };
   const [kind, id] = String(filter).split(":");
-  if (kind === "place" && id) return { placeId: id, containerId: "" };
-  if (kind === "container" && id) return { placeId: "", containerId: id };
-  return { placeId: "", containerId: "" };
+  if (kind === "view" && id) return { placeId: "", containerId: "", view: id };
+  if (kind === "place" && id) return { placeId: id, containerId: "", view: "" };
+  if (kind === "container" && id) return { placeId: "", containerId: id, view: "" };
+  return { placeId: "", containerId: "", view: "" };
 }
 let inventorySearch = { text: "", found: null };
 let inventoryInlineUpdate = emptyQuickUpdateState();
@@ -4437,6 +4444,7 @@ function inventoryScreen() {
     body = `
       ${inventoryUnifiedSection()}
       ${inventoryNearDupSection()}
+      ${inventoryValueSummaryMarkup()}
       <div class="inv-switch" role="tablist">
         <button type="button" role="tab" class="${inventoryView === "items" ? "on" : ""}" aria-selected="${inventoryView === "items"}" data-action="inv-view" data-id="items">Everything${count ? ` (${count})` : ""}</button>
         <button type="button" role="tab" class="${inventoryView === "shop" ? "on" : ""}" aria-selected="${inventoryView === "shop"}" data-action="inv-view" data-id="shop">To buy${toBuy.length ? ` (${toBuy.length})` : ""}</button>
@@ -4528,6 +4536,10 @@ function inventoryBrowseMarkup() {
         ${boxes.length ? `<optgroup label="Boxes">
           ${boxes.map((row) => `<option value="container:${esc(row.id)}"${selected === `container:${row.id}` ? " selected" : ""}>${esc(row.label)}</option>`).join("")}
         </optgroup>` : ""}
+        <optgroup label="Views">
+          <option value="view:expiring"${selected === "view:expiring" ? " selected" : ""}>Expiring soon (30 days)</option>
+          <option value="view:lent"${selected === "view:lent" ? " selected" : ""}>Lent out</option>
+        </optgroup>
       </select>
     </label>
     <button type="button" class="text-button inv-browse-manage" data-action="inv-locations-manage">Rooms &amp; boxes</button>
@@ -4714,15 +4726,27 @@ function inventoryListWhere(item) {
 function inventoryItemRow(item) {
   const where = inventoryListWhere(item);
   const countTag = item.count != null ? `<span class="inv-count-tag">${esc(String(item.count))}</span>` : "";
+  const days = item.expiryDate ? daysUntilExpiry(item.expiryDate) : null;
+  const expiryBadge = days != null && days >= 0 && days <= 30
+    ? `<span class="inv-badge inv-badge-expiry">${days === 0 ? "Expires today" : `Expires in ${days}d`}</span>`
+    : "";
+  const lentBadge = item.lentTo
+    ? `<span class="inv-badge inv-badge-lent">Lent · ${esc(item.lentTo)}${item.lentReturn ? ` · ${esc(item.lentReturn)}` : ""}</span>`
+    : "";
+  const valueTag = item.valuePence ? `<span class="inv-badge inv-badge-value">${formatMoney(item.valuePence)}</span>` : "";
   const inner = `<button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
     <span class="inv-item-row-copy">
-      <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}</span>
+      <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${valueTag}${expiryBadge}${lentBadge}</span>
       <small class="inv-item-row-where">${esc(where)}</small>
     </span>
     <span class="line-amount">${stockPill(item.stock)}</span>
   </button>`;
+  const lentReturn = item.lentTo
+    ? `<button type="button" class="swipe-return" data-action="inv-return-lent" data-id="${esc(item.id)}">Return</button>`
+    : "";
   return `<div class="swipe-row" data-swipe>
     <div class="swipe-row-actions">
+      ${lentReturn}
       <button class="swipe-delete" type="button" data-action="remove-inv-item" data-id="${esc(item.id)}">Delete</button>
     </div>
     <article class="line swipe-row-front inv-item-swipe">${inner}</article>
@@ -4731,10 +4755,10 @@ function inventoryItemRow(item) {
 
 function itemsMarkup() {
   let items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
-  const { placeId, containerId } = parseLocationFilter(inventoryBrowse.filter);
-  if (placeId || containerId) {
-    items = itemsInPlace(inventory, placeId, containerId);
-  }
+  const { placeId, containerId, view } = parseLocationFilter(inventoryBrowse.filter);
+  if (view === "expiring") items = itemsExpiringSoon(inventory);
+  else if (view === "lent") items = itemsLent(inventory);
+  else if (placeId || containerId) items = itemsInPlace(inventory, placeId, containerId);
   if (!items.length) {
     return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above.", "", "")}</section>`;
   }
@@ -5127,6 +5151,11 @@ function snapshotInventoryForm() {
   if (data.has("note")) proposal.note = String(data.get("note"));
   if (data.has("aliases")) proposal.aliasesText = String(data.get("aliases"));
   if (data.has("count")) proposal.count = parseCountField(data);
+  if (data.has("minCount")) proposal.minCount = parseCountField(data);
+  if (data.has("expiryDate")) proposal.expiryDate = String(data.get("expiryDate") || "");
+  if (data.has("value")) proposal.valuePence = parseMoneyToPence(String(data.get("value") || ""));
+  if (data.has("lentTo")) proposal.lentTo = String(data.get("lentTo") || "");
+  if (data.has("lentReturn")) proposal.lentReturn = String(data.get("lentReturn") || "");
 }
 
 function stockField(selected, count = null) {
@@ -5137,6 +5166,36 @@ function stockField(selected, count = null) {
   <label class="inv-count-label">How many <span class="optional">optional count</span>
     <input type="number" name="count" class="inv-count" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 3" value="${esc(countVal)}" />
   </label></fieldset>`;
+}
+
+function inventoryExtraFields(item) {
+  const min = item?.minCount != null ? String(item.minCount) : "";
+  const expiry = item?.expiryDate || "";
+  const value = item?.valuePence != null ? moneyFieldValue(item.valuePence) : "";
+  const lent = item?.lentTo || "";
+  const lentReturn = item?.lentReturn || "";
+  return `<fieldset class="inv-extra"><legend>Details</legend>
+    <label>Low-stock at <span class="optional">optional — default 5</span>
+      <input type="number" name="minCount" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 2" value="${esc(min)}" />
+    </label>
+    <label>Expiry <span class="optional">optional</span>
+      <input type="date" name="expiryDate" value="${esc(expiry)}" />
+    </label>
+  <label>Value ${moneyControl({ name: "value", value, placeholder: "0.00" })}</label>
+    <label>Lent to <span class="optional">optional</span>
+      <input name="lentTo" maxlength="60" value="${esc(lent)}" autocomplete="off" autocapitalize="words" />
+    </label>
+    <label>Return by <span class="optional">optional</span>
+      <input type="date" name="lentReturn" value="${esc(lentReturn)}" />
+    </label>
+  </fieldset>`;
+}
+
+function inventoryValueSummaryMarkup() {
+  const { householdPence, byRoom } = inventoryValueTotals(inventory);
+  if (!householdPence) return "";
+  const top = byRoom.slice(0, 3).map((row) => `${esc(row.label)} ${formatMoney(row.pence)}`).join(" · ");
+  return `<p class="helper inv-value-summary">Insured-style total <strong>${formatMoney(householdPence)}</strong>${top ? ` — ${top}` : ""}</p>`;
 }
 
 function manualItemLocationFields(item, proposal = {}) {
@@ -5185,6 +5244,13 @@ function manualLocationChangeFromForm(data, item) {
 
 function parseCountField(data) {
   const raw = data.get("count");
+  if (raw === "" || raw == null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.round(n))) : null;
+}
+
+function parseNamedCountField(data, name) {
+  const raw = data.get(name);
   if (raw === "" || raw == null) return null;
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.round(n))) : null;
@@ -5316,6 +5382,7 @@ function inventoryItemForm() {
     <label>Also called <span class="optional">optional, commas between</span><input name="aliases" maxlength="200" value="${esc(p.aliasesText ?? (item?.aliases || []).join(", "))}" placeholder="e.g. hooks, hanging hooks" autocomplete="off" /></label>
     ${manualItemLocationFields(item, p)}
     ${stockField(p.stock, p.count ?? item?.count)}
+    ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence, lentTo: p.lentTo ?? item?.lentTo, lentReturn: p.lentReturn ?? item?.lentReturn })}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
     <p class="form-error" id="form-error"></p>
@@ -5446,11 +5513,16 @@ function openInventoryItem(id, name = "") {
         location: item.location,
         stock: item.stock,
         count: item.count,
+        minCount: item.minCount,
+        expiryDate: item.expiryDate,
+        valuePence: item.valuePence,
+        lentTo: item.lentTo,
+        lentReturn: item.lentReturn,
         note: item.note,
         placeId: item.placeId,
         containerId: item.containerId,
       }
-      : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", stock: "plenty", count: null, note: "" },
+      : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", stock: "plenty", count: null, minCount: null, note: "" },
   };
   renderModal();
 }
@@ -5583,6 +5655,11 @@ function saveInventoryItem(event) {
     name: p.name,
     stock: p.stock,
     count: parseCountField(data) ?? p.count,
+    minCount: parseNamedCountField(data, "minCount"),
+    expiryDate: String(data.get("expiryDate") || ""),
+    valuePence: parseMoneyToPence(String(data.get("value") || "")),
+    lentTo: String(data.get("lentTo") || ""),
+    lentReturn: String(data.get("lentReturn") || ""),
     note: p.note,
     aliases: String(p.aliasesText || "").split(",").map((alias) => alias.trim()).filter(Boolean),
     forceNew: !editing,
@@ -5759,6 +5836,19 @@ function handleInventoryClick(action, target, event) {
     resetInlineInventoryUpdate({ keepDraft: true });
     render();
     focusInvQuickInput();
+  }
+  if (action === "inv-return-lent" && id) {
+    event.preventDefault();
+    const item = inventoryItem(id);
+    if (!item?.lentTo) return;
+    const label = item.lentTo;
+    changeInventory(() => {
+      const row = inventoryItem(id);
+      if (row) clearItemLending(row);
+    });
+    render();
+    showToast(`${item.name} returned from ${label}`);
+    inventoryQueue.schedule();
   }
   if (action === "inv-dup-merge-open" && id && extra) {
     event.preventDefault();

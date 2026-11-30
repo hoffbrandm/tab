@@ -2225,6 +2225,33 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   font-size: 0.84rem;
   line-height: 1.35;
 }
+.inv-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 750;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.inv-badge-expiry { background: #f5e6c8; color: #6b4e12; }
+.inv-badge-lent { background: #e0e8f0; color: #2a4559; }
+.inv-badge-value { background: #e8f0ec; color: #24594a; }
+.inv-value-summary { margin: 6px 0 10px; }
+@media (prefers-color-scheme: dark) {
+  .inv-badge-expiry { background: #3a3018; color: #f0d59a; }
+  .inv-badge-lent { background: #24303a; color: #b8d4e8; }
+  .inv-badge-value { background: #1e3a32; color: #b8ead8; }
+}
+.swipe-return {
+  background: var(--emphasis-bg);
+  color: var(--emphasis-fg);
+  border: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  font-weight: 750;
+  border-radius: 12px;
+}
 .inv-actions .inv-settings-link {
   margin: 0;
   align-self: center;
