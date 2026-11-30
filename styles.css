@@ -1777,14 +1777,73 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   color: var(--ink);
 }
 .inv-near-dup { margin: 8px 0 4px; }
-.inv-near-dup-row {
+.inv-near-dup-summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 6px 0;
+}
+.inv-near-dup-toolbar {
+  margin: 8px 0 10px;
+}
+.inv-dup-pair {
+  border: 1px solid var(--line, #d7d6d0);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 0 0 10px;
+  background: var(--card, #fff);
+}
+.inv-dup-pair-cards {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.inv-dup-mini {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid #d7d6d0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  min-height: 44px;
+  background: #f8f7f4;
+  color: var(--ink);
+}
+.inv-dup-mini-name {
+  display: block;
+  font-weight: 700;
+}
+.inv-dup-mini-meta {
+  display: block;
+  font-size: 0.84rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.inv-dup-pair-actions {
+  display: flex;
+  gap: 8px;
+}
+.inv-dup-btn {
+  flex: 1 1 0;
+  min-height: 44px;
+}
+.inv-dup-merge-pick {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+.inv-dup-merge-opt {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
-  margin: 6px 0 0;
-  font-size: 0.9rem;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #d7d6d0;
+  border-radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  .inv-dup-pair { background: var(--card, #1c1c1e); border-color: #3a3a3c; }
+  .inv-dup-mini { background: #2c2c2e; border-color: #3a3a3c; }
+  .inv-dup-merge-opt { border-color: #3a3a3c; }
 }
 .inv-mic-optional {
   display: inline-flex;

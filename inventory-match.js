@@ -286,20 +286,6 @@ export function consolidateInventory(inventory) {
   return inv;
 }
 
-export function nearDuplicatePairs(items, { minScore = 0.88 } = {}) {
-  const pairs = [];
-  for (let i = 0; i < items.length; i += 1) {
-    for (let j = i + 1; j < items.length; j += 1) {
-      const a = items[i];
-      const b = items[j];
-      if (normaliseItemKey(a.name) === normaliseItemKey(b.name)) continue;
-      const score = itemSimilarityScore(a.name, b);
-      if (score >= minScore) pairs.push({ a, b, score: Number(score.toFixed(2)) });
-    }
-  }
-  return pairs.sort((x, y) => y.score - x.score).slice(0, 5);
-}
-
 export function suggestItemNames(query, items, limit = 6) {
   const text = String(query || "").trim();
   if (!text) return [];

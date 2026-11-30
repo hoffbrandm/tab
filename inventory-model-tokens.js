@@ -49,3 +49,27 @@ export function modelTokensConflict(a, b) {
   }
   return false;
 }
+
+const QUALIFIER_OPPOSITES = [
+  [/\bmale\b/, /\bfemale\b/],
+  [/\bswitched\b/, /\bunswitched\b/],
+  [/\bpass[-\s]?through\b/, /\bnon[-\s]?pass[-\s]?through\b/],
+  [/\bsingle[-\s]?gang\b/, /\bdouble[-\s]?gang\b/],
+  [/\btwin[-\s]?gang\b/, /\bsingle[-\s]?gang\b/],
+  [/\bplug[-\s]?in\b/, /\b(?:hardwired|fixed|wall[-\s]?mounted)\b/],
+];
+
+/** Opposite qualifiers (male/female, switched/unswitched, …) → not the same SKU. */
+export function itemQualifierConflict(a, b) {
+  if (modelTokensConflict(a, b)) return true;
+  const na = normalise(a);
+  const nb = normalise(b);
+  for (const [left, right] of QUALIFIER_OPPOSITES) {
+    const aL = left.test(na);
+    const aR = right.test(na);
+    const bL = left.test(nb);
+    const bR = right.test(nb);
+    if ((aL && bR) || (aR && bL)) return true;
+  }
+  return false;
+}
