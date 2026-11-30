@@ -45,6 +45,12 @@ export function parseLentReturn(raw) {
   return parseExpiryDate(raw);
 }
 
+export function parsePhotoId(raw) {
+  const id = String(raw ?? "").trim();
+  if (!id || id.length > 80) return null;
+  return /^ph-[\w-]+$/.test(id) ? id : null;
+}
+
 /** Apply extended fields from a raw item or change payload onto a model item. */
 export function applyExtendedItemFields(item, source = {}) {
   if (source.minCount !== undefined) item.minCount = parseMinCount(source.minCount);
@@ -61,6 +67,8 @@ export function applyExtendedItemFields(item, source = {}) {
   }
   if ("minCount" in source && source.minCount === null) item.minCount = null;
   if ("valuePence" in source && (source.valuePence === null || source.valuePence === "")) item.valuePence = null;
+  if ("photoId" in source) item.photoId = parsePhotoId(source.photoId);
+  if (source.photoId === null || source.photoId === "") item.photoId = null;
 }
 
 export function itemLowThreshold(item) {

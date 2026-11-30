@@ -167,6 +167,14 @@ import {
   understandUpdate,
 } from "./inventory.js";
 import { createInventoryStore, createMemoryInventoryStore } from "./inventory-store.js";
+import {
+  compressImageFile,
+  emptyMediaStore,
+  mediaDataUrl,
+} from "./inventory-media.js";
+import { createMediaStore, createMemoryMediaStore } from "./inventory-media-store.js";
+import { buildInsuranceReportHtml } from "./inventory-insurance-report.js";
+import { readOfflineSnapshot, writeOfflineSnapshot } from "./inventory-offline-cache.js";
 import { loadSemantic, onSemanticState, semanticScores, semanticState } from "./inventory-semantic.js";
 import { listen, speechErrorMessage, speechSupported } from "./inventory-speech.js";
 import {
@@ -219,6 +227,9 @@ let suppressClick = false;
 let inventory = emptyInventory();
 let inventoryState = { name: "idle" };
 let inventoryClient = null;
+let inventoryMedia = emptyMediaStore();
+let mediaClient = null;
+let mediaSync = { name: "saved" };
 let invSync = { name: "saved" };
 let invGeneration = 0;
 let inventoryView = "items";
@@ -250,6 +261,11 @@ const persistQueue = createPersistQueue({
 const inventoryQueue = createPersistQueue({
   persist: () => persistInventory(),
   debounceMs: 300,
+});
+
+const mediaQueue = createPersistQueue({
+  persist: () => persistMedia(),
+  debounceMs: 400,
 });
 
 function parseHash() {
@@ -353,6 +369,7 @@ function clearLocalStore() {
 function openWithToken(token, login = "") {
   gist = createGistStore({ token });
   inventoryClient = createInventoryStore({ token });
+  mediaClient = createMediaStore({ token });
   session = { login, token };
 }
 
@@ -2608,6 +2625,25 @@ function testInventorySeed() {
   return undefined;
 }
 
+function testMediaSeed() {
+  try {
+    const raw = sessionStorage.getItem("tab.test.inventory-media");
+    if (raw) return JSON.parse(raw);
+  } catch { /* ignore */ }
+  return undefined;
+}
+
+function inventoryMediaThumbSrc(photoId) {
+  if (!photoId) return "";
+  const blob = inventoryMedia.blobs?.[photoId];
+  return blob ? mediaDataUrl(blob) : "";
+}
+
+function cacheOfflineInventorySnapshot() {
+  if (!inventoryReady()) return;
+  writeOfflineSnapshot(inventory, inventoryMedia);
+}
+
 function openLocalWorkbook() {
   localSession = true;
   session = { login: "local", token: "" };
@@ -2619,6 +2655,7 @@ function openLocalWorkbook() {
   store = emptyStore();
   gistId = "local";
   inventoryClient = createMemoryInventoryStore(testInventorySeed());
+  mediaClient = createMemoryMediaStore(testMediaSeed());
   loadInventory();
   boot = { name: "ready" };
   sync = { name: "local" };
@@ -2663,6 +2700,8 @@ function signOut() {
   inventory = emptyInventory();
   inventoryState = { name: "idle" };
   inventoryClient = null;
+  mediaClient = null;
+  inventoryMedia = emptyMediaStore();
   inventorySearch = { text: "", found: null };
   boot = { name: "signed-out" };
   modal = null;
@@ -3086,6 +3125,22 @@ document.addEventListener("change", async (event) => {
   }
   if (action === "payslip-cat-side") {
     document.querySelector("[data-payslip-cat-ontop]")?.classList.toggle("hidden", event.target.value !== "pay");
+  }
+});
+
+document.addEventListener("change", async (event) => {
+  if (event.target.dataset?.action === "inv-photo-pick") {
+    const file = event.target.files?.[0];
+    if (!file || modal?.kind !== "inv-item") return;
+    try {
+      const compressed = await compressImageFile(file);
+      modal.pendingPhoto = compressed;
+      modal.clearPhoto = false;
+      renderModal();
+    } catch (error) {
+      showToast(error.message || "Could not add that photo.");
+    }
+    event.target.value = "";
   }
 });
 
@@ -4117,10 +4172,48 @@ async function loadInventory() {
     inventory = consolidateInventory(loaded);
     inventoryState = { name: "ready" };
     if (JSON.stringify(inventory) !== before) inventoryQueue.schedule();
+    await loadMedia();
+    cacheOfflineInventorySnapshot();
   } catch (error) {
-    inventoryState = { name: "error", message: error.message || "The inventory could not be opened." };
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    const cached = offline ? readOfflineSnapshot() : null;
+    if (cached?.inventory) {
+      inventory = consolidateInventory(cached.inventory);
+      inventoryMedia = cached.media || emptyMediaStore();
+      inventoryState = { name: "ready", offline: true };
+    } else {
+      inventoryState = { name: "error", message: error.message || "The inventory could not be opened." };
+    }
   }
   if (boot.name === "ready" && screen.name === "inventory" && !modal) render();
+}
+
+async function loadMedia() {
+  if (!mediaClient || !gistId) return;
+  try {
+    const { media } = await mediaClient.read(gistId);
+    inventoryMedia = media;
+    mediaSync = { name: "saved" };
+  } catch {
+    mediaSync = { name: "error", message: "Photos could not be refreshed." };
+  }
+}
+
+async function persistMedia() {
+  if (!mediaClient || !gistId || !inventoryReady()) return;
+  mediaSync = { name: "saving" };
+  try {
+    inventoryMedia = await mediaClient.write(inventoryMedia, gistId);
+    mediaSync = { name: "saved" };
+    cacheOfflineInventorySnapshot();
+  } catch (error) {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    mediaSync = {
+      name: "error",
+      message: offline ? "Offline — photo changes queue until you’re back online." : error.message,
+    };
+    throw error;
+  }
 }
 
 async function persistInventory() {
@@ -4134,6 +4227,7 @@ async function persistInventory() {
     inventory = generation === invGeneration ? merged : mergeInventories(inventory, merged);
     invSync = { name: "saved" };
     updateSyncChip();
+    cacheOfflineInventorySnapshot();
     const typing = document.activeElement?.matches?.("input, textarea");
     if (JSON.stringify(inventory) !== before && screen.name === "inventory" && !modal && !typing) render();
   } catch (error) {
@@ -4176,6 +4270,7 @@ function whenLabel(iso) {
 }
 
 const MIC_ICON = `<svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true" width="20" height="20"><path fill="currentColor" d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V5.5a3.5 3.5 0 1 0-7 0V11a3.5 3.5 0 0 0 3.5 3.5Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V19H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.09A6 6 0 0 0 18 11Z"/></svg>`;
+const INV_CAMERA_ICON = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9.5 6.5 8 4H4v16h16V8h-5.5l-1.5-2h-4zM12 17a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>`;
 
 function activeInventoryUpdateProposal() {
   if (inventoryInlineUpdate.phase === "confirm" && inventoryInlineUpdate.proposal) return inventoryInlineUpdate;
@@ -4441,7 +4536,11 @@ function inventoryScreen() {
   } else if (inventoryState.name === "error") {
     body = `<div class="empty-lines"><p class="form-error">${esc(inventoryState.message)}</p><button class="text-button" type="button" data-action="inv-reload">Try again</button></div>`;
   } else {
+    const offlineNote = inventoryState.offline
+      ? `<p class="helper inv-offline-note">Offline — showing your last saved copy. Edits queue until you’re back online.</p>`
+      : "";
     body = `
+      ${offlineNote}
       ${inventoryUnifiedSection()}
       ${inventoryNearDupSection()}
       ${inventoryValueSummaryMarkup()}
@@ -4734,7 +4833,12 @@ function inventoryItemRow(item) {
     ? `<span class="inv-badge inv-badge-lent">Lent · ${esc(item.lentTo)}${item.lentReturn ? ` · ${esc(item.lentReturn)}` : ""}</span>`
     : "";
   const valueTag = item.valuePence ? `<span class="inv-badge inv-badge-value">${formatMoney(item.valuePence)}</span>` : "";
+  const thumbSrc = inventoryMediaThumbSrc(item.photoId);
+  const photoLead = thumbSrc
+    ? `<img class="inv-row-thumb" src="${esc(thumbSrc)}" alt="" loading="lazy" width="44" height="44" />`
+    : `<span class="inv-row-photo-placeholder" aria-hidden="true">${INV_CAMERA_ICON}</span>`;
   const inner = `<button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
+    ${photoLead}
     <span class="inv-item-row-copy">
       <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${valueTag}${expiryBadge}${lentBadge}</span>
       <small class="inv-item-row-where">${esc(where)}</small>
@@ -5193,18 +5297,77 @@ function inventoryExtraFields(item) {
 
 function inventoryValueSummaryMarkup() {
   const { householdPence, byRoom } = inventoryValueTotals(inventory);
-  if (!householdPence) return "";
   const singleRoom = byRoom.length === 1
     ? ` · ${esc(byRoom[0].label)} ${formatMoney(byRoom[0].pence)}`
     : "";
-  const total = `<p class="helper inv-value-summary">Total value <strong>${formatMoney(householdPence)}</strong>${singleRoom}</p>`;
-  if (byRoom.length <= 1) return total;
-  if (byRoom.length === 2) {
+  const total = householdPence
+    ? `<p class="helper inv-value-summary">Total value <strong>${formatMoney(householdPence)}</strong>${singleRoom}</p>`
+    : "";
+  let breakdown = "";
+  if (householdPence && byRoom.length === 2) {
     const line = byRoom.map((row) => `${esc(row.label)} ${formatMoney(row.pence)}`).join(" · ");
-    return `${total}<p class="helper inv-value-rooms">${line}</p>`;
+    breakdown = `<p class="helper inv-value-rooms">${line}</p>`;
+  } else if (householdPence && byRoom.length > 2) {
+    const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
+    breakdown = `<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
   }
-  const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
-  return `${total}<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
+  return `${total}${breakdown}<p class="helper inv-actions-row"><button type="button" class="secondary inv-insurance-btn" data-action="inv-insurance-print">Insurance report</button></p>`;
+}
+
+function openInsurancePrintReport() {
+  if (!inventoryReady()) return;
+  const html = buildInsuranceReportHtml(inventory, inventoryMedia);
+  const win = window.open("", "_blank", "noopener");
+  if (!win) {
+    showToast("Allow pop-ups to print the report.");
+    return;
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  win.onload = () => {
+    try { win.print(); } catch { /* print blocked */ }
+  };
+}
+
+function inventoryPhotoField(item) {
+  const pending = modal?.pendingPhoto;
+  const photoId = pending?.id || item?.photoId;
+  const src = pending
+    ? mediaDataUrl({ mime: pending.mime, data: pending.data })
+    : inventoryMediaThumbSrc(photoId);
+  return `<div class="inv-photo-field">
+    <label>Photo <span class="optional">optional</span>
+      <input type="file" accept="image/*" data-action="inv-photo-pick" />
+    </label>
+    ${src ? `<img class="inv-thumb" src="${src}" alt="" loading="lazy" width="72" height="72" />` : ""}
+    ${photoId ? `<button type="button" class="text-button" data-action="inv-photo-clear">Remove photo</button>` : ""}
+  </div>`;
+}
+
+function commitInventoryPhoto(compressed, itemId) {
+  if (!compressed?.id || !itemId) return;
+  const at = new Date().toISOString();
+  inventoryMedia = {
+    ...inventoryMedia,
+    blobs: {
+      ...inventoryMedia.blobs,
+      [compressed.id]: {
+        mime: compressed.mime,
+        w: compressed.w,
+        h: compressed.h,
+        data: compressed.data,
+        at,
+      },
+    },
+  };
+  changeInventory(() => {
+    const item = inventoryItem(itemId);
+    if (item) item.photoId = compressed.id;
+  });
+  mediaQueue.schedule();
+  cacheOfflineInventorySnapshot();
 }
 
 function manualItemLocationFields(item, proposal = {}) {
@@ -5392,6 +5555,7 @@ function inventoryItemForm() {
     ${manualItemLocationFields(item, p)}
     ${stockField(p.stock, p.count ?? item?.count)}
     ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence, lentTo: p.lentTo ?? item?.lentTo, lentReturn: p.lentReturn ?? item?.lentReturn })}
+    ${inventoryPhotoField(item)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
     <p class="form-error" id="form-error"></p>
@@ -5659,6 +5823,10 @@ function saveInventoryItem(event) {
   const data = new FormData(event.target);
   const loc = manualLocationChangeFromForm(data, p.itemId ? inventoryItem(p.itemId) : null);
   const editing = Boolean(p.itemId);
+  const pendingPhoto = modal.pendingPhoto;
+  const existing = editing ? inventoryItem(p.itemId) : null;
+  const clearPhoto = Boolean(modal.clearPhoto);
+  const photoId = clearPhoto ? null : (pendingPhoto?.id || existing?.photoId || null);
   saveInventoryChange({
     itemId: editing ? p.itemId : null,
     name: p.name,
@@ -5669,11 +5837,22 @@ function saveInventoryItem(event) {
     valuePence: parseMoneyToPence(String(data.get("value") || "")),
     lentTo: String(data.get("lentTo") || ""),
     lentReturn: String(data.get("lentReturn") || ""),
+    photoId,
     note: p.note,
     aliases: String(p.aliasesText || "").split(",").map((alias) => alias.trim()).filter(Boolean),
     forceNew: !editing,
     ...loc,
   }, editing ? "Saved" : "Added");
+  const itemId = editing ? p.itemId : lastInventoryItemId;
+  if (clearPhoto && existing?.photoId) {
+    const oldId = existing.photoId;
+    if (inventoryMedia.blobs?.[oldId]) {
+      const { [oldId]: dropped, ...rest } = inventoryMedia.blobs;
+      inventoryMedia = { ...inventoryMedia, blobs: rest };
+      mediaQueue.schedule();
+    }
+  }
+  if (pendingPhoto && itemId) commitInventoryPhoto(pendingPhoto, itemId);
 }
 
 function removeInventoryItem(id) {
@@ -5808,6 +5987,18 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-edit") { event.preventDefault(); stopListening(); openInventoryItem(id); }
   if (action === "inv-view") { inventoryView = id === "shop" ? "shop" : "items"; render(); }
   if (action === "inv-reload") loadInventory().then(render);
+  if (action === "inv-insurance-print") {
+    event.preventDefault();
+    openInsurancePrintReport();
+  }
+  if (action === "inv-photo-clear") {
+    event.preventDefault();
+    if (modal?.kind === "inv-item") {
+      modal.pendingPhoto = null;
+      modal.clearPhoto = true;
+      renderModal();
+    }
+  }
   if (action === "inv-undo") { event.preventDefault(); undoInventory(); }
   if (action === "inv-share-list") shareShoppingList();
   if (action === "inv-unified-mic") {
@@ -6006,5 +6197,9 @@ document.addEventListener("change", (event) => {
     if (newInput) newInput.hidden = pick !== "__new__";
   }
 });
+
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register(new URL("./tab-sw.js", import.meta.url), { scope: "./" }).catch(() => {});
+}
 
 bootApp();
