@@ -106,7 +106,7 @@ test("inventory item row text aligns 12px past thumb (light + dark)", async () =
       await page.waitForSelector("button.inv-item-row.line-main", { timeout: 15000 });
       await auditPageContrast(page, `inventory rows ${mode}`);
       const metrics = await page.evaluate(() => {
-        const rows = [...document.querySelectorAll("button.inv-item-row.line-main")];
+        const rows = [...document.querySelectorAll(".inv-item-row-layout")];
         return rows.map((row) => {
           const thumb = row.querySelector(".inv-row-thumb, .inv-row-photo-placeholder");
           const copy = row.querySelector(".inv-item-row-copy");

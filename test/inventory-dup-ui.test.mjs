@@ -125,3 +125,28 @@ test("inventory duplicate UI viewport screenshots + contrast (light, dark, Noir)
 
   server.close();
 });
+
+test("duplicate section stays open after editing from a pair card", async () => {
+  mkdirSync(shotDir, { recursive: true });
+  const port = 17790 + Math.floor(Math.random() * 500);
+  const server = await startStaticServer(root, port);
+  const { browser, page } = await webkitPage("light");
+  try {
+    await openInventory(page, port);
+    const scrollY = await page.evaluate(() => {
+      window.scrollTo(0, 400);
+      return window.scrollY;
+    });
+    await page.getByRole("button", { name: /Small picture hook/i }).first().click();
+    await page.waitForSelector("#inv-item-form", { timeout: 10000 });
+    await page.locator('#inv-item-form input[name="name"]').fill("Small picture hook (edited)");
+    await page.locator("#inv-item-form button.primary").click();
+    await page.waitForSelector(".inv-near-dup[open]", { timeout: 10000 });
+    const yAfter = await page.evaluate(() => window.scrollY);
+    assert.ok(Math.abs(yAfter - scrollY) < 80, "scroll position roughly preserved");
+    await page.screenshot({ path: join(shotDir, "inventory-dup-after-save-390-light.png"), fullPage: false });
+  } finally {
+    await browser.close();
+  }
+  server.close();
+});

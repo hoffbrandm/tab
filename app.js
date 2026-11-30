@@ -152,9 +152,12 @@ import {
   removeItem,
   restoreItem,
   searchItems,
-  clearItemLending,
+  awayDisplayLabel,
+  clearItemAway,
   daysUntilExpiry,
   itemExpiringSoon,
+  itemIsAway,
+  itemsAway,
   itemsExpiringSoon,
   itemsLent,
   inventoryValueTotals,
@@ -234,6 +237,8 @@ let invSync = { name: "saved" };
 let invGeneration = 0;
 let inventoryView = "items";
 let inventoryBrowse = { filter: "" };
+let inventoryDupUi = { open: false, scrollY: 0 };
+let invRowPhotoTargetId = null;
 
 function parseLocationFilter(filter) {
   if (!filter) return { placeId: "", containerId: "", view: "" };
@@ -1835,6 +1840,7 @@ function modalMarkup() {
     "inv-ai-settings": inventoryAiSettingsForm,
     "inv-dup-merge": inventoryDupMergeForm,
     "inv-dup-dismiss-all": inventoryDupDismissAllForm,
+    "inv-row-photo": inventoryRowPhotoViewForm,
   };
   return kinds[modal.kind] ? kinds[modal.kind]() : "";
 }
@@ -3129,6 +3135,22 @@ document.addEventListener("change", async (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.dataset?.action === "inv-row-photo-file") {
+    const file = event.target.files?.[0];
+    const itemId = invRowPhotoTargetId;
+    event.target.value = "";
+    invRowPhotoTargetId = null;
+    if (!file || !itemId) return;
+    try {
+      const compressed = await compressImageFile(file);
+      commitInventoryPhoto(compressed, itemId);
+      render();
+      showToast("Photo saved");
+    } catch (error) {
+      showToast(error.message || "Could not add that photo.");
+    }
+    return;
+  }
   if (event.target.dataset?.action === "inv-photo-pick") {
     const file = event.target.files?.[0];
     if (!file || modal?.kind !== "inv-item") return;
@@ -4510,7 +4532,7 @@ function inventoryDupMiniCard(item) {
 function inventoryNearDupSection() {
   const pairs = inventoryReady() ? nearDuplicatePairs(inventory) : [];
   if (!pairs.length) return "";
-  return `<details class="block inv-near-dup">
+  return `<details class="block inv-near-dup"${inventoryDupUi.open ? " open" : ""}>
     <summary class="inv-near-dup-summary">Possible duplicates (${pairs.length})</summary>
     <p class="inv-near-dup-toolbar"><button type="button" class="secondary inv-dup-btn" data-action="inv-dup-dismiss-all">Dismiss all</button></p>
     ${pairs.map((pair) => `<article class="inv-dup-pair">
@@ -4549,6 +4571,7 @@ function inventoryScreen() {
         <button type="button" role="tab" class="${inventoryView === "shop" ? "on" : ""}" aria-selected="${inventoryView === "shop"}" data-action="inv-view" data-id="shop">To buy${toBuy.length ? ` (${toBuy.length})` : ""}</button>
       </div>
       ${inventoryView === "shop" ? shoppingMarkup(toBuy) : itemsMarkup()}
+      <input type="file" id="inv-row-photo-file" class="visually-hidden" accept="image/*" capture="environment" data-action="inv-row-photo-file" tabindex="-1" aria-hidden="true" />
       <p class="helper inv-smart" data-smart-state>${smartLine()}</p>`;
   }
   return shell({
@@ -4637,7 +4660,7 @@ function inventoryBrowseMarkup() {
         </optgroup>` : ""}
         <optgroup label="Views">
           <option value="view:expiring"${selected === "view:expiring" ? " selected" : ""}>Expiring soon (30 days)</option>
-          <option value="view:lent"${selected === "view:lent" ? " selected" : ""}>Lent out</option>
+          <option value="view:away"${selected === "view:away" ? " selected" : ""}>Away (temporary)</option>
         </optgroup>
       </select>
     </label>
@@ -4698,44 +4721,57 @@ function inventoryLocationsForm() {
   const boxRow = (c) => {
     const n = countItemsForContainer(inventory, c.id);
     return `<li class="inv-loc-box-row">
-      <button type="button" class="inv-loc-tap" data-action="inv-show-container" data-id="${esc(c.id)}">
+      <button type="button" class="inv-loc-box-tap" data-action="inv-show-container" data-id="${esc(c.id)}">
         <strong>${esc(c.name)}</strong>
         <span class="helper">${inventoryCountLabel(n, "item", "items")}</span>
       </button>
-      <div class="inv-loc-actions">
-        <button type="button" class="text-button" data-action="inv-edit-container" data-id="${esc(c.id)}">Rename</button>
-        <button type="button" class="text-button" data-action="inv-delete-container" data-id="${esc(c.id)}">Delete</button>
+      <div class="inv-loc-row-actions">
+        <button type="button" class="secondary inv-loc-btn" data-action="inv-edit-container" data-id="${esc(c.id)}">Rename</button>
+        <button type="button" class="secondary inv-loc-btn" data-action="inv-delete-container" data-id="${esc(c.id)}">Delete</button>
       </div>
     </li>`;
   };
   return `<form id="inv-locations-form">${modalHead("Rooms & boxes")}
-    <p class="helper">Tap a room or box to see its items. Rename, move, or delete — items are never dropped without your say-so.</p>
-    <button type="button" class="secondary wide" data-action="inv-add-place">Add room</button>
+    <p class="helper">Each room is a card — tap a name to filter the list.</p>
+    <button type="button" class="secondary wide inv-loc-btn" data-action="inv-add-place">Add room</button>
     <button type="button" class="text-button" data-action="inv-merge-locations">Merge duplicate rooms &amp; boxes</button>
     ${places.map((place) => {
       const kids = containers.filter((c) => c.placeId === place.id).sort((a, b) => a.name.localeCompare(b.name));
       const itemN = countItemsForPlace(inventory, place.id);
-      return `<section class="inv-loc-room">
-        <div class="inv-loc-room-head">
-          <button type="button" class="inv-loc-tap" data-action="inv-show-place" data-id="${esc(place.id)}">
-            <strong>${esc(place.name)}</strong>
-            <span class="helper">${inventoryCountLabel(itemN, "item", "items")} · ${inventoryCountLabel(kids.length, "box", "boxes")}</span>
+      return `<section class="inv-loc-card">
+        <header class="inv-loc-card-head">
+          <button type="button" class="inv-loc-card-title" data-action="inv-show-place" data-id="${esc(place.id)}">
+            <span class="inv-loc-card-name">${esc(place.name)}</span>
+            <span class="inv-loc-card-count">${inventoryCountLabel(itemN, "item", "items")}</span>
           </button>
-          <div class="inv-loc-actions">
-            <button type="button" class="text-button" data-action="inv-edit-place" data-id="${esc(place.id)}">Rename</button>
-            <button type="button" class="text-button" data-action="inv-delete-place" data-id="${esc(place.id)}">Delete</button>
-            <button type="button" class="text-button" data-action="inv-add-container" data-extra="${esc(place.id)}">Add box</button>
+          <div class="inv-loc-card-actions">
+            <button type="button" class="secondary inv-loc-btn" data-action="inv-edit-place" data-id="${esc(place.id)}">Rename</button>
+            <button type="button" class="secondary inv-loc-btn" data-action="inv-delete-place" data-id="${esc(place.id)}">Delete</button>
           </div>
-        </div>
-        ${kids.length ? `<ul class="inv-loc-boxes">${kids.map(boxRow).join("")}</ul>` : `<p class="helper">No boxes in this room yet.</p>`}
+        </header>
+        ${kids.length ? `<ul class="inv-loc-box-list">${kids.map(boxRow).join("")}</ul>` : `<p class="helper inv-loc-empty">No boxes yet.</p>`}
+        <button type="button" class="secondary wide inv-loc-btn" data-action="inv-add-container" data-extra="${esc(place.id)}">Add box</button>
       </section>`;
     }).join("")}
-    ${loose.length ? `<section class="inv-loc-room">
-      <h3 class="inv-loc-sub">No room yet</h3>
-      <ul class="inv-loc-boxes">${loose.map(boxRow).join("")}</ul>
+    ${loose.length ? `<section class="inv-loc-card">
+      <header class="inv-loc-card-head"><span class="inv-loc-card-name">No room yet</span></header>
+      <ul class="inv-loc-box-list">${loose.map(boxRow).join("")}</ul>
     </section>` : ""}
     <button class="primary wide" type="button" data-action="modal-close">Done</button>
   </form>`;
+}
+
+function inventoryRowPhotoViewForm() {
+  const item = inventoryItem(modal.itemId);
+  if (!item?.photoId) return "";
+  const src = inventoryMediaThumbSrc(item.photoId);
+  return `<div id="inv-row-photo-view">${modalHead(item.name)}
+    <img class="inv-photo-lightbox" src="${esc(src)}" alt="" width="320" height="320" />
+    <div class="confirm-actions">
+      <button type="button" class="secondary inv-loc-btn" data-action="inv-row-photo-replace" data-id="${esc(item.id)}">Replace</button>
+      <button type="button" class="danger inv-loc-btn" data-action="inv-row-photo-remove" data-id="${esc(item.id)}">Remove</button>
+    </div>
+  </div>`;
 }
 
 function inventoryDupMergeForm() {
@@ -4829,28 +4865,31 @@ function inventoryItemRow(item) {
   const expiryBadge = days != null && days >= 0 && days <= 30
     ? `<span class="inv-badge inv-badge-expiry">${days === 0 ? "Expires today" : `Expires in ${days}d`}</span>`
     : "";
-  const lentBadge = item.lentTo
-    ? `<span class="inv-badge inv-badge-lent">Lent · ${esc(item.lentTo)}${item.lentReturn ? ` · ${esc(item.lentReturn)}` : ""}</span>`
+  const awayLabel = itemIsAway(item) ? awayDisplayLabel(inventory, item) : "";
+  const awayBadge = awayLabel
+    ? `<span class="inv-badge inv-badge-away">Away: ${esc(awayLabel)}</span>`
     : "";
   const valueTag = item.valuePence ? `<span class="inv-badge inv-badge-value">${formatMoney(item.valuePence)}</span>` : "";
   const thumbSrc = inventoryMediaThumbSrc(item.photoId);
-  const photoLead = thumbSrc
-    ? `<img class="inv-row-thumb" src="${esc(thumbSrc)}" alt="" loading="lazy" width="44" height="44" />`
-    : `<span class="inv-row-photo-placeholder" aria-hidden="true">${INV_CAMERA_ICON}</span>`;
-  const inner = `<button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
-    ${photoLead}
-    <span class="inv-item-row-copy">
-      <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${valueTag}${expiryBadge}${lentBadge}</span>
-      <small class="inv-item-row-where">${esc(where)}</small>
-    </span>
-    <span class="line-amount">${stockPill(item.stock)}</span>
-  </button>`;
-  const lentReturn = item.lentTo
-    ? `<button type="button" class="swipe-return" data-action="inv-return-lent" data-id="${esc(item.id)}">Return</button>`
+  const photoBtn = thumbSrc
+    ? `<button type="button" class="inv-row-photo-btn" data-action="inv-row-photo-view" data-id="${esc(item.id)}" aria-label="View photo for ${esc(item.name)}"><img class="inv-row-thumb" src="${esc(thumbSrc)}" alt="" loading="lazy" width="44" height="44" /></button>`
+    : `<button type="button" class="inv-row-photo-btn inv-row-photo-empty" data-action="inv-row-photo-pick" data-id="${esc(item.id)}" aria-label="Add photo for ${esc(item.name)}"><span class="inv-row-photo-placeholder" aria-hidden="true">${INV_CAMERA_ICON}</span></button>`;
+  const inner = `<div class="inv-item-row-layout">
+    ${photoBtn}
+    <button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
+      <span class="inv-item-row-copy">
+        <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${valueTag}${expiryBadge}${awayBadge}</span>
+        <small class="inv-item-row-where">${esc(where)}</small>
+      </span>
+      <span class="line-amount">${stockPill(item.stock)}</span>
+    </button>
+  </div>`;
+  const awayBack = itemIsAway(item)
+    ? `<button type="button" class="swipe-return" data-action="inv-away-back" data-id="${esc(item.id)}">Back</button>`
     : "";
   return `<div class="swipe-row" data-swipe>
     <div class="swipe-row-actions">
-      ${lentReturn}
+      ${awayBack}
       <button class="swipe-delete" type="button" data-action="remove-inv-item" data-id="${esc(item.id)}">Delete</button>
     </div>
     <article class="line swipe-row-front inv-item-swipe">${inner}</article>
@@ -4861,7 +4900,7 @@ function itemsMarkup() {
   let items = [...inventory.items].sort((a, b) => a.name.localeCompare(b.name));
   const { placeId, containerId, view } = parseLocationFilter(inventoryBrowse.filter);
   if (view === "expiring") items = itemsExpiringSoon(inventory);
-  else if (view === "lent") items = itemsLent(inventory);
+  else if (view === "away") items = itemsAway(inventory);
   else if (placeId || containerId) items = itemsInPlace(inventory, placeId, containerId);
   if (!items.length) {
     return `${inventoryContainersNeedPlaceMarkup()}${inventoryBrowseMarkup()}<section class="block">${emptyLines("Nothing listed yet. Use the box above.", "", "")}</section>`;
@@ -5258,8 +5297,6 @@ function snapshotInventoryForm() {
   if (data.has("minCount")) proposal.minCount = parseCountField(data);
   if (data.has("expiryDate")) proposal.expiryDate = String(data.get("expiryDate") || "");
   if (data.has("value")) proposal.valuePence = parseMoneyToPence(String(data.get("value") || ""));
-  if (data.has("lentTo")) proposal.lentTo = String(data.get("lentTo") || "");
-  if (data.has("lentReturn")) proposal.lentReturn = String(data.get("lentReturn") || "");
 }
 
 function stockField(selected, count = null) {
@@ -5276,8 +5313,6 @@ function inventoryExtraFields(item) {
   const min = item?.minCount != null ? String(item.minCount) : "";
   const expiry = item?.expiryDate || "";
   const value = item?.valuePence != null ? moneyFieldValue(item.valuePence) : "";
-  const lent = item?.lentTo || "";
-  const lentReturn = item?.lentReturn || "";
   return `<fieldset class="inv-extra"><legend>Details</legend>
     <label>Low when at or below <span class="optional">optional — default 5</span>
       <input type="number" name="minCount" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 2" value="${esc(min)}" />
@@ -5286,12 +5321,6 @@ function inventoryExtraFields(item) {
       <input type="date" name="expiryDate" value="${esc(expiry)}" />
     </label>
   <label>Value ${moneyControl({ name: "value", value, placeholder: "0.00" })}</label>
-    <label>Lent to <span class="optional">optional</span>
-      <input name="lentTo" maxlength="60" value="${esc(lent)}" autocomplete="off" autocapitalize="words" />
-    </label>
-    <label>Return by <span class="optional">optional</span>
-      <input type="date" name="lentReturn" value="${esc(lentReturn)}" />
-    </label>
   </fieldset>`;
 }
 
@@ -5373,27 +5402,96 @@ function commitInventoryPhoto(compressed, itemId) {
 function manualItemLocationFields(item, proposal = {}) {
   const places = distinctPlaces(inventory);
   const containers = [...(inventory.containers || [])].sort((a, b) => a.name.localeCompare(b.name));
-  const placeId = proposal.placeId || item?.placeId || "";
-  const containerId = proposal.containerId || item?.containerId || "";
+  let placeId = proposal.placeId ?? item?.placeId ?? "";
+  const containerId = proposal.containerId ?? item?.containerId ?? "";
+  if (containerId && containerId !== "__new__") {
+    const box = findContainer(inventory, containerId);
+    if (box?.placeId) placeId = box.placeId;
+  }
+  const showNewPlace = placeId === "__new__";
+  const showNewBox = containerId === "__new__";
   return `<fieldset class="inv-manual-loc"><legend>Where</legend>
-    <label>Room<select name="placeId" data-action="inv-manual-place">
-      <option value="">—</option>
-      ${places.map((place) => `<option value="${esc(place.id)}"${placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
-      <option value="__new__"${placeId === "__new__" ? " selected" : ""}>New room…</option>
-    </select>
-    <input type="text" name="newPlace" maxlength="80" class="inv-manual-new" data-new-for="place" placeholder="Room name"${placeId === "__new__" ? "" : " hidden"} />
-    </label>
-    <label>Box <span class="optional">optional</span><select name="containerId" data-action="inv-manual-container">
-      <option value="">—</option>
-      ${containers.map((c) => {
+    <label>Box <span class="optional">or container</span>
+      <select name="containerId" data-action="inv-manual-container">
+        <option value="">—</option>
+        ${containers.map((c) => {
     const room = c.placeId ? findPlace(inventory, c.placeId)?.name : "";
     return `<option value="${esc(c.id)}"${containerId === c.id ? " selected" : ""}>${esc(c.name)}${room ? ` · ${esc(room)}` : ""}</option>`;
   }).join("")}
-      <option value="__new__"${containerId === "__new__" ? " selected" : ""}>New box…</option>
-    </select>
-    <input type="text" name="newContainer" maxlength="80" class="inv-manual-new" data-new-for="container" placeholder="Box name"${containerId === "__new__" ? "" : " hidden"} />
-    </label></fieldset>`;
+        <option value="__new__"${containerId === "__new__" ? " selected" : ""}>+ New box</option>
+      </select>
+      <input type="text" name="newContainer" maxlength="80" class="inv-manual-new" data-new-for="container" placeholder="Box name"${showNewBox ? "" : " hidden"} />
+    </label>
+    <label>Room
+      <select name="placeId" data-action="inv-manual-place">
+        <option value="">—</option>
+        ${places.map((place) => `<option value="${esc(place.id)}"${placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
+        <option value="__new__"${placeId === "__new__" ? " selected" : ""}>+ New room</option>
+      </select>
+      <input type="text" name="newPlace" maxlength="80" class="inv-manual-new" data-new-for="place" placeholder="Room name"${showNewPlace ? "" : " hidden"} />
+    </label>
+  </fieldset>`;
 }
+
+function temporaryLocationFields(item, proposal = {}) {
+  const places = distinctPlaces(inventory);
+  const containers = [...(inventory.containers || [])].sort((a, b) => a.name.localeCompare(b.name));
+  let awayPlaceId = proposal.awayPlaceId ?? item?.awayPlaceId ?? "";
+  const awayContainerId = proposal.awayContainerId ?? item?.awayContainerId ?? "";
+  if (awayContainerId && awayContainerId !== "__new__") {
+    const box = findContainer(inventory, awayContainerId);
+    if (box?.placeId) awayPlaceId = box.placeId;
+  }
+  const showNewPlace = awayPlaceId === "__new__";
+  const showNewBox = awayContainerId === "__new__";
+  return `<fieldset class="inv-manual-loc inv-away-loc"><legend>Temporary location <span class="optional">optional</span></legend>
+    <p class="helper">Somewhere else for now — home location stays the same.</p>
+    <label>Box <span class="optional">or container</span>
+      <select name="awayContainerId" data-action="inv-away-container">
+        <option value="">—</option>
+        ${containers.map((c) => {
+    const room = c.placeId ? findPlace(inventory, c.placeId)?.name : "";
+    return `<option value="${esc(c.id)}"${awayContainerId === c.id ? " selected" : ""}>${esc(c.name)}${room ? ` · ${esc(room)}` : ""}</option>`;
+  }).join("")}
+        <option value="__new__"${awayContainerId === "__new__" ? " selected" : ""}>+ New box</option>
+      </select>
+      <input type="text" name="newAwayContainer" maxlength="80" class="inv-manual-new" data-new-for="away-container" placeholder="Box name"${showNewBox ? "" : " hidden"} />
+    </label>
+    <label>Room
+      <select name="awayPlaceId" data-action="inv-away-place">
+        <option value="">—</option>
+        ${places.map((place) => `<option value="${esc(place.id)}"${awayPlaceId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
+        <option value="__new__"${awayPlaceId === "__new__" ? " selected" : ""}>+ New room</option>
+      </select>
+      <input type="text" name="newAwayPlace" maxlength="80" class="inv-manual-new" data-new-for="away-place" placeholder="Room name"${showNewPlace ? "" : " hidden"} />
+    </label>
+  </fieldset>`;
+}
+
+function awayLocationChangeFromForm(data) {
+  const containerPick = String(data.get("awayContainerId") || "");
+  const placePick = String(data.get("awayPlaceId") || "");
+  if (!containerPick && !placePick) return { clearAway: true };
+  const change = {};
+  if (containerPick === "__new__") {
+    const name = String(data.get("newAwayContainer") || "").trim();
+    if (name) change.awayContainerName = name;
+    if (placePick && placePick !== "__new__") change.awayPlaceId = placePick;
+    else if (placePick === "__new__") {
+      const pname = String(data.get("newAwayPlace") || "").trim();
+      if (pname) change.awayPlaceName = pname;
+    }
+  } else if (containerPick) {
+    change.awayContainerId = containerPick;
+  } else if (placePick === "__new__") {
+    const name = String(data.get("newAwayPlace") || "").trim();
+    if (name) change.awayPlaceName = name;
+  } else if (placePick) {
+    change.awayPlaceId = placePick;
+  }
+  return change;
+}
+
 
 function manualLocationChangeFromForm(data, item) {
   const placePick = String(data.get("placeId") || "");
@@ -5553,8 +5651,9 @@ function inventoryItemForm() {
     <label>Item<input name="name" required maxlength="80" value="${esc(p.name)}" autocomplete="off" /></label>
     <label>Also called <span class="optional">optional, commas between</span><input name="aliases" maxlength="200" value="${esc(p.aliasesText ?? (item?.aliases || []).join(", "))}" placeholder="e.g. hooks, hanging hooks" autocomplete="off" /></label>
     ${manualItemLocationFields(item, p)}
+    ${temporaryLocationFields(item, p)}
     ${stockField(p.stock, p.count ?? item?.count)}
-    ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence, lentTo: p.lentTo ?? item?.lentTo, lentReturn: p.lentReturn ?? item?.lentReturn })}
+    ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence })}
     ${inventoryPhotoField(item)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
@@ -5677,8 +5776,13 @@ function openInventoryContainer(containerId) {
 
 function openInventoryItem(id, name = "") {
   const item = id ? inventoryItem(id) : null;
+  const dupOpen = document.querySelector(".inv-near-dup[open]");
+  if (dupOpen) {
+    inventoryDupUi = { open: true, scrollY: window.scrollY };
+  }
   modal = {
     kind: "inv-item",
+    afterSave: dupOpen ? "dup-panel" : null,
     proposal: item
       ? {
         itemId: item.id,
@@ -5689,11 +5793,11 @@ function openInventoryItem(id, name = "") {
         minCount: item.minCount,
         expiryDate: item.expiryDate,
         valuePence: item.valuePence,
-        lentTo: item.lentTo,
-        lentReturn: item.lentReturn,
         note: item.note,
         placeId: item.placeId,
         containerId: item.containerId,
+        awayPlaceId: item.awayPlaceId,
+        awayContainerId: item.awayContainerId,
       }
       : { itemId: null, name: name ? name[0].toUpperCase() + name.slice(1) : "", stock: "plenty", count: null, minCount: null, note: "" },
   };
@@ -5716,6 +5820,8 @@ function inventorySavePayloadFromProposal(row) {
 
 function saveInventoryChange(change, verb) {
   let saved = null;
+  const returnDupPanel = modal?.afterSave === "dup-panel";
+  const dupScrollY = inventoryDupUi.scrollY;
   const ok = changeInventory(() => {
     const result = applyUpdate(inventory, change, { forceNew: Boolean(change.forceNew) });
     saved = result.item;
@@ -5726,7 +5832,15 @@ function saveInventoryChange(change, verb) {
   revealNewInventoryItem();
   modal = null;
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
+  if (returnDupPanel) inventoryDupUi.open = true;
   render();
+  if (returnDupPanel) {
+    requestAnimationFrame(() => {
+      const panel = document.querySelector(".inv-near-dup");
+      if (panel) panel.open = true;
+      window.scrollTo(0, dupScrollY);
+    });
+  }
   showToast(`${verb} ${saved.name}`, { action: "inv-undo", actionLabel: "Undo" });
 }
 
@@ -5822,6 +5936,7 @@ function saveInventoryItem(event) {
   if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
   const data = new FormData(event.target);
   const loc = manualLocationChangeFromForm(data, p.itemId ? inventoryItem(p.itemId) : null);
+  const awayLoc = awayLocationChangeFromForm(data);
   const editing = Boolean(p.itemId);
   const pendingPhoto = modal.pendingPhoto;
   const existing = editing ? inventoryItem(p.itemId) : null;
@@ -5835,9 +5950,8 @@ function saveInventoryItem(event) {
     minCount: parseNamedCountField(data, "minCount"),
     expiryDate: String(data.get("expiryDate") || ""),
     valuePence: parseMoneyToPence(String(data.get("value") || "")),
-    lentTo: String(data.get("lentTo") || ""),
-    lentReturn: String(data.get("lentReturn") || ""),
     photoId,
+    ...awayLoc,
     note: p.note,
     aliases: String(p.aliasesText || "").split(",").map((alias) => alias.trim()).filter(Boolean),
     forceNew: !editing,
@@ -6037,18 +6151,56 @@ function handleInventoryClick(action, target, event) {
     render();
     focusInvQuickInput();
   }
-  if (action === "inv-return-lent" && id) {
+  if (action === "inv-away-back" && id) {
     event.preventDefault();
     const item = inventoryItem(id);
-    if (!item?.lentTo) return;
-    const label = item.lentTo;
+    if (!itemIsAway(item)) return;
+    const label = awayDisplayLabel(inventory, item);
     changeInventory(() => {
       const row = inventoryItem(id);
-      if (row) clearItemLending(row);
+      if (row) clearItemAway(row);
     });
     render();
-    showToast(`${item.name} returned from ${label}`);
+    showToast(`${item.name} back from ${label}`);
     inventoryQueue.schedule();
+  }
+  if (action === "inv-row-photo-pick" && id) {
+    event.preventDefault();
+    event.stopPropagation();
+    invRowPhotoTargetId = id;
+    document.getElementById("inv-row-photo-file")?.click();
+  }
+  if (action === "inv-row-photo-view" && id) {
+    event.preventDefault();
+    event.stopPropagation();
+    modal = { kind: "inv-row-photo", itemId: id };
+    renderModal();
+  }
+  if (action === "inv-row-photo-replace" && id) {
+    event.preventDefault();
+    invRowPhotoTargetId = id;
+    modal = null;
+    renderModal();
+    document.getElementById("inv-row-photo-file")?.click();
+  }
+  if (action === "inv-row-photo-remove" && id) {
+    event.preventDefault();
+    const existing = inventoryItem(id);
+    if (!existing?.photoId) return;
+    const oldId = existing.photoId;
+    changeInventory(() => {
+      const row = inventoryItem(id);
+      if (row) row.photoId = null;
+    });
+    if (inventoryMedia.blobs?.[oldId]) {
+      const { [oldId]: dropped, ...rest } = inventoryMedia.blobs;
+      inventoryMedia = { ...inventoryMedia, blobs: rest };
+      mediaQueue.schedule();
+    }
+    modal = null;
+    render();
+    inventoryQueue.schedule();
+    showToast("Photo removed");
   }
   if (action === "inv-dup-merge-open" && id && extra) {
     event.preventDefault();
@@ -6195,6 +6347,59 @@ document.addEventListener("change", (event) => {
     const pick = String(target.value || "");
     const newInput = form.querySelector(`[data-new-for="${which}"]`);
     if (newInput) newInput.hidden = pick !== "__new__";
+    if (action === "inv-manual-container" && pick && pick !== "__new__") {
+      const box = findContainer(inventory, pick);
+      const placeSelect = form.querySelector('[name="placeId"]');
+      if (box?.placeId && placeSelect) placeSelect.value = box.placeId;
+    }
+  }
+  if (action === "inv-away-place" || action === "inv-away-container") {
+    const form = target.closest("form");
+    if (!form) return;
+    const which = action === "inv-away-place" ? "away-place" : "away-container";
+    const pick = String(target.value || "");
+    const newInput = form.querySelector(`[data-new-for="${which}"]`);
+    if (newInput) newInput.hidden = pick !== "__new__";
+    if (action === "inv-away-container" && pick && pick !== "__new__") {
+      const box = findContainer(inventory, pick);
+      const placeSelect = form.querySelector('[name="awayPlaceId"]');
+      if (box?.placeId && placeSelect) placeSelect.value = box.placeId;
+    }
+  }
+});
+
+document.addEventListener("toggle", (event) => {
+  const panel = event.target;
+  if (!panel?.classList?.contains("inv-near-dup")) return;
+  inventoryDupUi.open = panel.open;
+  if (panel.open) inventoryDupUi.scrollY = window.scrollY;
+}, true);
+
+let invRowPhotoPress = null;
+document.addEventListener("pointerdown", (event) => {
+  const btn = event.target.closest(".inv-row-photo-btn");
+  if (!btn || event.pointerType === "mouse") return;
+  const id = btn.dataset.id;
+  if (!id) return;
+  invRowPhotoPress = window.setTimeout(() => {
+    invRowPhotoPress = null;
+    const item = inventoryItem(id);
+    if (item?.photoId) {
+      modal = { kind: "inv-row-photo", itemId: id };
+      renderModal();
+    }
+  }, 480);
+});
+document.addEventListener("pointerup", () => {
+  if (invRowPhotoPress) {
+    clearTimeout(invRowPhotoPress);
+    invRowPhotoPress = null;
+  }
+});
+document.addEventListener("pointercancel", () => {
+  if (invRowPhotoPress) {
+    clearTimeout(invRowPhotoPress);
+    invRowPhotoPress = null;
   }
 });
 
