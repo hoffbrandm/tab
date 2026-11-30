@@ -6,7 +6,13 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { DUP_SUGGESTIONS_SEED } from "./inventory-dup-suggestions-seed.mjs";
-import { auditModalContrast, auditPageContrast, contrastRatio } from "./theme-contrast-lib.mjs";
+import {
+  assertInventoryToastContrast,
+  auditModalContrast,
+  auditPageContrast,
+  contrastRatio,
+  waitForInventoryToastReady,
+} from "./theme-contrast-lib.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const artifacts = join(root, "test-artifacts");
@@ -150,7 +156,8 @@ for (const mode of ["light", "dark"]) {
       await page.waitForSelector(".inv-near-dup[open]", { timeout: 10000 });
       const yAfter = await page.evaluate(() => window.scrollY);
       assert.ok(Math.abs(yAfter - scrollY) < 80, "scroll position roughly preserved");
-      await page.waitForSelector("#toast.show", { timeout: 5000 });
+      await waitForInventoryToastReady(page);
+      await assertInventoryToastContrast(page, `dup toast ${mode}`);
       await page.waitForFunction(() => {
         const toast = document.querySelector("#toast.show");
         const dock = document.querySelector(".dock");

@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 export function srgbToLin(c) {
   const v = c / 255;
   return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -241,4 +243,88 @@ export async function auditModalContrast(page, label, minRatio = 4.5) {
       .join("\n");
     throw new Error(`${label}: ${result.failures.length} modal contrast failure(s) below ${minRatio}:1\n${detail}`);
   }
+}
+
+/** Wait until inventory toast is fully visible (opacity 1, opaque bg, transition settled). */
+export async function waitForInventoryToastReady(page, timeout = 5000) {
+  await page.waitForSelector("#toast.show", { timeout });
+  await page.waitForFunction(() => {
+    const toast = document.querySelector("#toast");
+    if (!toast?.classList.contains("show")) return false;
+    const cs = getComputedStyle(toast);
+    if (cs.opacity !== "1") return false;
+    const bg = cs.backgroundColor;
+    const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!m) return false;
+    const alpha = m[4] != null ? Number(m[4]) : 1;
+    return alpha >= 0.99;
+  }, { timeout });
+  await page.evaluate(() => new Promise((resolve) => {
+    const toast = document.querySelector("#toast");
+    if (!toast) {
+      resolve();
+      return;
+    }
+    const cs = getComputedStyle(toast);
+    const prop = cs.transitionProperty || "";
+    if (!prop.includes("opacity") || cs.opacity === "1") {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      toast.removeEventListener("transitionend", onEnd);
+      resolve();
+    };
+    const onEnd = (e) => {
+      if (e.target === toast && e.propertyName === "opacity") finish();
+    };
+    toast.addEventListener("transitionend", onEnd);
+    setTimeout(finish, 450);
+  }));
+}
+
+export async function assertInventoryToastContrast(page, label, minRatio = 4.5) {
+  const info = await page.evaluate((min) => {
+    const toast = document.querySelector("#toast");
+    const text = toast?.querySelector(".toast-text");
+    if (!toast || !text) return { error: "no toast text" };
+    const parse = (value) => {
+      if (!value || value === "transparent") return null;
+      const m = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (!m) return null;
+      return [Number(m[1]), Number(m[2]), Number(m[3])];
+    };
+    const srgbToLin = (c) => {
+      const v = c / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (rgb) => 0.2126 * srgbToLin(rgb[0]) + 0.7152 * srgbToLin(rgb[1]) + 0.0722 * srgbToLin(rgb[2]);
+    const contrastRatio = (fg, bg) => {
+      const l1 = luminance(fg);
+      const l2 = luminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const csToast = getComputedStyle(toast);
+    const fg = parse(getComputedStyle(text).color);
+    const bg = parse(csToast.backgroundColor);
+    if (!fg || !bg) return { error: "could not parse toast colors" };
+    const alphaMatch = csToast.backgroundColor.match(/rgba?\([\d,\s]+(?:,\s*([\d.]+))?\)/);
+    const alpha = alphaMatch?.[1] != null ? Number(alphaMatch[1]) : 1;
+    const ratio = contrastRatio(fg, bg);
+    return {
+      opacity: csToast.opacity,
+      alpha,
+      ratio: Number(ratio.toFixed(2)),
+      fg: getComputedStyle(text).color,
+      bg: csToast.backgroundColor,
+    };
+  }, minRatio);
+  if (info.error) throw new Error(`${label}: ${info.error}`);
+  assert.ok(info.opacity === "1", `${label}: toast opacity ${info.opacity}`);
+  assert.ok(info.alpha >= 0.99, `${label}: toast bg alpha ${info.alpha}`);
+  assert.ok(info.ratio >= minRatio, `${label}: toast contrast ${info.ratio}:1 (fg ${info.fg} on ${info.bg})`);
+  return info;
 }
