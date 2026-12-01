@@ -15,7 +15,13 @@ export const AI_MODEL_IDS = {
 export { DEFAULT_GEMINI_MODEL, displayGeminiModel };
 
 export function emptyAiSettings() {
-  return { provider: "gemini", apiKey: "", smartUnderstanding: true, geminiModel: DEFAULT_GEMINI_MODEL };
+  return {
+    provider: "gemini",
+    apiKey: "",
+    smartUnderstanding: true,
+    priceEstimates: true,
+    geminiModel: DEFAULT_GEMINI_MODEL,
+  };
 }
 
 export function readAiSettings(storage) {
@@ -30,10 +36,11 @@ export function readAiSettings(storage) {
     let provider = raw.provider || raw.cloudProvider || "gemini";
     if (!AI_PROVIDER_IDS.includes(provider)) provider = "gemini";
     const smartUnderstanding = raw.smartUnderstanding !== false;
+    const priceEstimates = raw.priceEstimates !== false;
     const geminiModel = raw.geminiModel === undefined && apiKey
       ? DEFAULT_GEMINI_MODEL
       : normalizeGeminiModelStored(raw.geminiModel);
-    return { provider, apiKey, smartUnderstanding, geminiModel };
+    return { provider, apiKey, smartUnderstanding, priceEstimates, geminiModel };
   } catch {
     return emptyAiSettings();
   }
@@ -50,6 +57,7 @@ export function writeAiSettings(storage, partial) {
     provider: next.provider,
     apiKey: next.apiKey,
     smartUnderstanding: next.smartUnderstanding !== false,
+    priceEstimates: next.priceEstimates !== false,
     geminiModel: next.geminiModel || DEFAULT_GEMINI_MODEL,
   }));
   return next;
@@ -57,4 +65,8 @@ export function writeAiSettings(storage, partial) {
 
 export function smartUnderstandingAvailable(settings = readAiSettings()) {
   return Boolean(settings.smartUnderstanding && settings.apiKey);
+}
+
+export function priceEstimatesEnabled(settings = readAiSettings()) {
+  return Boolean(settings.apiKey?.trim() && settings.priceEstimates !== false);
 }

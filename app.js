@@ -184,11 +184,23 @@ import {
   AI_MODEL_IDS,
   displayGeminiModel,
   INV_AI_STORAGE_KEY,
+  priceEstimatesEnabled,
   readAiSettings,
   smartUnderstandingAvailable,
   writeAiSettings,
 } from "./inventory-ai-settings.js";
 import { testInventoryAiKey, understandSearchSmart, understandUpdateSmart } from "./inventory-ai.js";
+import { lookupUkPriceEstimate } from "./inventory-price-ai.js";
+import {
+  ESTIMATE_SOURCE_MANUAL,
+  estimateNeedsRefresh,
+  formatEstimateChip,
+  formatEstimateDetail,
+  formatGbp,
+  parseGbpField,
+  parsePriceEstimate,
+  shoppingEstimateTotal,
+} from "./inventory-price-estimate.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
 import {
   buildRulesAddProposal,
@@ -238,6 +250,7 @@ let invGeneration = 0;
 let inventoryView = "items";
 let inventoryBrowse = { filter: "" };
 let inventoryDupUi = { open: false, scrollY: 0 };
+let inventoryPriceBusy = false;
 let invRowPhotoTargetId = null;
 
 function parseLocationFilter(filter) {
@@ -4892,6 +4905,10 @@ function inventoryItemRow(item) {
     ? `<span class="inv-badge inv-badge-away">Away: ${esc(awayLabel)}</span>`
     : "";
   const valueTag = item.valuePence ? `<span class="inv-badge inv-badge-value">${formatMoney(item.valuePence)}</span>` : "";
+  const est = item.priceEstimate;
+  const estimateTag = est?.amount_gbp
+    ? `<span class="inv-badge inv-badge-estimate" title="${esc(formatEstimateDetail(est))}">${esc(formatEstimateChip(est))}</span>`
+    : "";
   const thumbSrc = inventoryMediaThumbSrc(item.photoId);
   const photoBtn = thumbSrc
     ? `<button type="button" class="inv-row-photo-btn" data-action="inv-row-photo-view" data-id="${esc(item.id)}" aria-label="View photo for ${esc(item.name)}"><img class="inv-row-thumb" src="${esc(thumbSrc)}" alt="" loading="lazy" width="44" height="44" /></button>`
@@ -4900,7 +4917,7 @@ function inventoryItemRow(item) {
     ${photoBtn}
     <button class="inv-item-row line-main" type="button" data-action="inv-edit" data-id="${esc(item.id)}">
       <span class="inv-item-row-copy">
-        <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${valueTag}${expiryBadge}${awayBadge}</span>
+        <span class="inv-item-row-title"><strong>${esc(item.name)}</strong>${countTag}${estimateTag}${valueTag}${expiryBadge}${awayBadge}</span>
         <small class="inv-item-row-where">${esc(where)}</small>
       </span>
       <span class="line-amount">${stockPill(item.stock)}</span>
@@ -4934,20 +4951,32 @@ function shoppingMarkup(toBuy) {
   if (!toBuy.length) {
     return `<section class="block">${emptyLines("Nothing low or run out. Say “we’re running low on…” and it lands here.")}</section>`;
   }
+  const totals = shoppingEstimateTotal(toBuy);
+  const totalLine = totals.withEstimate
+    ? `<p class="helper inv-tobuy-total">Rough to-buy total <strong>${esc(formatGbp(totals.total_gbp))}</strong> · ${totals.withEstimate} of ${totals.itemCount} priced <span class="optional">(estimates only)</span></p>`
+  : `<p class="helper inv-tobuy-total">No price estimates yet. Use the AR bot to guess typical UK prices.</p>`;
+  const bulkBtn = inventoryPriceBusy
+    ? `<span class="helper">Estimating…</span>`
+    : `<button class="text-button" type="button" data-action="inv-price-estimate-bulk">Estimate prices (AR bot)</button>`;
   return `<section class="block">
-    <div class="section-heading"><h2>To buy</h2><button class="text-button" type="button" data-action="inv-share-list">Share list</button></div>
-    ${toBuy.map((item) => lineRow({
-      edit: "inv-edit",
-      id: item.id,
-      title: item.name,
-      detail: [item.location, item.note].filter(Boolean).join(" · ") || "No place yet",
-      amount: stockPill(item.stock),
-      tickAction: "tick-inv-bought",
-      ticked: false,
-      tickLabel: `Mark ${item.name} bought`,
-      removeAction: "remove-inv-item",
-      removeLabel: "Delete",
-    })).join("")}
+    <div class="section-heading"><h2>To buy</h2><span class="inv-section-actions">${bulkBtn}<button class="text-button" type="button" data-action="inv-share-list">Share list</button></span></div>
+    ${totalLine}
+    ${toBuy.map((item) => {
+      const est = item.priceEstimate;
+      const chip = est?.amount_gbp ? `<span class="inv-badge inv-badge-estimate">${esc(formatEstimateChip(est))}</span> ` : "";
+      return lineRow({
+        edit: "inv-edit",
+        id: item.id,
+        title: item.name,
+        detail: [item.location, item.note].filter(Boolean).join(" · ") || "No place yet",
+        amount: `${chip}${stockPill(item.stock)}`,
+        tickAction: "tick-inv-bought",
+        ticked: false,
+        tickLabel: `Mark ${item.name} bought`,
+        removeAction: "remove-inv-item",
+        removeLabel: "Delete",
+      });
+    }).join("")}
     <p class="helper">Tick when it’s bought and it goes back to Plenty.</p>
   </section>`;
 }
@@ -5346,6 +5375,49 @@ function inventoryExtraFields(item) {
   </fieldset>`;
 }
 
+function inventoryPriceEstimateFields(item) {
+  const est = item?.priceEstimate;
+  const gbpVal = est?.amount_gbp != null ? String(est.amount_gbp) : "";
+  const detail = est?.amount_gbp ? `<p class="helper inv-estimate-detail">${esc(formatEstimateDetail(est))} <span class="optional">Rough estimate only</span></p>` : "";
+  const arDisabled = inventoryPriceBusy && modal?.kind === "inv-item";
+  const hasKey = priceEstimatesEnabled(readAiSettings(localStorage));
+  return `<fieldset class="inv-extra inv-price-fieldset"><legend>Rough UK price</legend>
+    ${detail}
+    <label>Estimate ${moneyControl({ name: "priceEstimateGbp", value: gbpVal, placeholder: "e.g. 5", extra: `inputmode="decimal" aria-describedby="inv-estimate-hint"` })}
+    <span class="optional" id="inv-estimate-hint">Optional · edit to override</span></label>
+    ${item ? `<p class="helper inv-estimate-actions">
+      <button type="button" class="secondary inv-estimate-btn" data-action="inv-price-estimate" data-id="${esc(item.id)}" data-extra="force"${arDisabled ? " disabled" : ""}>Refresh estimate (AR bot)</button>
+      <button type="button" class="secondary inv-estimate-btn" data-action="inv-price-estimate" data-id="${esc(item.id)}"${arDisabled ? " disabled" : ""}>Get estimate (AR bot)</button>
+    </p>` : ""}
+    ${!hasKey ? `<p class="helper"><button type="button" class="text-button" data-action="inv-ai-settings">Add API key for Price helper</button> (stored on this device only)</p>` : ""}
+    ${est ? `<label class="check-row"><input type="checkbox" name="clearPriceEstimate" /><span>Clear estimate</span></label>` : ""}
+  </fieldset>`;
+}
+
+function priceEstimateChangeFromForm(data, existing) {
+  if (data.get("clearPriceEstimate") === "on") return { priceEstimate: null };
+  const gbp = parseGbpField(data.get("priceEstimateGbp"));
+  if (gbp == null) {
+    if (String(data.get("priceEstimateGbp") || "").trim() === "" && existing?.priceEstimate) {
+      return { priceEstimate: null };
+    }
+    return {};
+  }
+  const same = existing?.priceEstimate?.amount_gbp === gbp && existing?.priceEstimate?.user_override;
+  if (same && !data.get("clearPriceEstimate")) return {};
+  return {
+    priceEstimate: parsePriceEstimate({
+      ...(existing?.priceEstimate || {}),
+      amount_gbp: gbp,
+      range_low_gbp: gbp,
+      range_high_gbp: gbp,
+      source_label: ESTIMATE_SOURCE_MANUAL,
+      checked_at: new Date().toISOString(),
+      user_override: true,
+    }),
+  };
+}
+
 function inventoryValueSummaryMarkup() {
   const { householdPence, byRoom } = inventoryValueTotals(inventory);
   const singleRoom = byRoom.length === 1
@@ -5593,6 +5665,7 @@ function inventoryAiSettingsForm() {
   return `<form id="inv-ai-settings-form">${modalHead("Smart understanding")}
     <p class="helper">Google Gemini (free tier) is recommended. Only item names, aliases and known places are sent to the model — nothing else from your household. The API key is stored in <strong>localStorage</strong> on this device only (key <code>${INV_AI_STORAGE_KEY}</code>), never in your gist.</p>
     <label class="check-row"><input type="checkbox" name="smartUnderstanding" ${settings.smartUnderstanding ? "checked" : ""} /><span>Use Smart understanding when a key is saved</span></label>
+    <label class="check-row"><input type="checkbox" name="priceEstimates" ${settings.priceEstimates !== false ? "checked" : ""} /><span>Price helper (AR bot) — rough UK retail estimates from the same key</span></label>
     <label>Provider<select name="provider">
       <option value="gemini" ${settings.provider === "gemini" ? "selected" : ""}>Google Gemini — ${esc(displayGeminiModel(settings))} (recommended)</option>
       <option value="anthropic" ${settings.provider === "anthropic" ? "selected" : ""}>Anthropic — ${AI_MODEL_IDS.anthropic}</option>
@@ -5609,6 +5682,7 @@ function saveInventoryAiSettings(event) {
   const data = new FormData(event.target);
   writeAiSettings(localStorage, {
     smartUnderstanding: Boolean(data.get("smartUnderstanding")),
+    priceEstimates: Boolean(data.get("priceEstimates")),
     provider: String(data.get("provider") || "gemini"),
     apiKey: String(data.get("apiKey") || ""),
   });
@@ -5676,6 +5750,7 @@ function inventoryItemForm() {
     ${temporaryLocationFields(item, p)}
     ${stockField(p.stock, p.count ?? item?.count)}
     ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence })}
+    ${item ? inventoryPriceEstimateFields(item) : ""}
     ${inventoryPhotoField(item)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
@@ -5972,6 +6047,7 @@ function saveInventoryItem(event) {
     minCount: parseNamedCountField(data, "minCount"),
     expiryDate: String(data.get("expiryDate") || ""),
     valuePence: parseMoneyToPence(String(data.get("value") || "")),
+    ...priceEstimateChangeFromForm(data, existing),
     photoId,
     ...awayLoc,
     note: p.note,
@@ -6092,6 +6168,72 @@ function confirmDismissAllDupPairs() {
   inventoryQueue.schedule();
 }
 
+async function runItemPriceEstimate(id, { force = false } = {}) {
+  const item = inventoryItem(id);
+  if (!item || inventoryPriceBusy) return;
+  const settings = readAiSettings(localStorage);
+  if (!priceEstimatesEnabled(settings)) {
+    showToast("Add an API key under Smart understanding.");
+    openInventoryAiSettings();
+    return;
+  }
+  inventoryPriceBusy = true;
+  if (modal?.kind === "inv-item" && modal.proposal?.itemId === id) renderModal();
+  else render();
+  const result = await lookupUkPriceEstimate(item, { settings, fetchImpl: fetch, storage: localStorage, force });
+  inventoryPriceBusy = false;
+  if (!result.ok) {
+    showToast(result.message || "Could not estimate.");
+    render();
+    if (modal?.kind === "inv-item") renderModal();
+    return;
+  }
+  if (result.cached && !force) {
+    showToast(`Already have ~${formatGbp(result.estimate.amount_gbp)}`);
+    render();
+    if (modal?.kind === "inv-item") renderModal();
+    return;
+  }
+  changeInventory(() => {
+    applyUpdate(inventory, { itemId: id, priceEstimate: result.estimate });
+  });
+  render();
+  if (modal?.kind === "inv-item" && modal.proposal?.itemId === id) renderModal();
+  showToast(`Rough estimate ${formatGbp(result.estimate.amount_gbp)}`);
+  inventoryQueue.schedule();
+}
+
+async function runBulkToBuyPriceEstimates() {
+  const items = shoppingList(inventory);
+  const queue = items.filter((row) => estimateNeedsRefresh(row.priceEstimate));
+  if (!queue.length) {
+    showToast(items.length ? "To-buy estimates are up to date." : "Nothing on the to-buy list.");
+    return;
+  }
+  const settings = readAiSettings(localStorage);
+  if (!priceEstimatesEnabled(settings)) {
+    showToast("Add an API key under Smart understanding.");
+    openInventoryAiSettings();
+    return;
+  }
+  inventoryPriceBusy = true;
+  render();
+  let done = 0;
+  for (const item of queue) {
+    const result = await lookupUkPriceEstimate(item, { settings, fetchImpl: fetch, storage: localStorage });
+    if (result.ok && result.estimate && !result.cached) {
+      changeInventory(() => {
+        applyUpdate(inventory, { itemId: item.id, priceEstimate: result.estimate });
+      });
+      done += 1;
+    }
+  }
+  inventoryPriceBusy = false;
+  render();
+  inventoryQueue.schedule();
+  showToast(done ? `Estimated ${done} item${done === 1 ? "" : "s"}` : "No new estimates (check your key)");
+}
+
 async function shareShoppingList() {
   const lines = shoppingList(inventory).map((item) => `• ${item.name}${item.stock === "out" ? " (run out)" : " (low)"}`);
   const text = `To buy\n${lines.join("\n")}`;
@@ -6126,6 +6268,15 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-insurance-print") {
     event.preventDefault();
     openInsurancePrintReport();
+  }
+  if (action === "inv-price-estimate" && id) {
+    event.preventDefault();
+    const force = extra === "force";
+    runItemPriceEstimate(id, { force });
+  }
+  if (action === "inv-price-estimate-bulk") {
+    event.preventDefault();
+    runBulkToBuyPriceEstimates();
   }
   if (action === "inv-photo-clear") {
     event.preventDefault();
