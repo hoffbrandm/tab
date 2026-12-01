@@ -4,6 +4,7 @@
  */
 
 import { ensureContainer, ensurePlace, findContainer, findPlace } from "./inventory-places.js";
+import { applyPriceEstimateField } from "./inventory-price-estimate.js";
 
 /** Default when minCount is unset — matches legacy LOW_STOCK_COUNT_THRESHOLD. */
 export const DEFAULT_LOW_COUNT_THRESHOLD = 5;
@@ -87,6 +88,7 @@ export function applyExtendedItemFields(item, source = {}) {
   if ("awayContainerId" in source) item.awayContainerId = parseAwayContainerId(source.awayContainerId);
   if (source.awayPlaceId === "" || source.awayPlaceId === null) item.awayPlaceId = null;
   if (source.awayContainerId === "" || source.awayContainerId === null) item.awayContainerId = null;
+  applyPriceEstimateField(item, source);
 }
 
 export function itemLowThreshold(item) {

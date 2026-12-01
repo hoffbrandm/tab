@@ -2486,6 +2486,26 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
 .inv-badge-expiry { background: #f5e6c8; color: #6b4e12; }
 .inv-badge-lent { background: #e0e8f0; color: #2a4559; }
 .inv-badge-value { background: #e8f0ec; color: #24594a; }
+.inv-badge-estimate {
+  background: #ebe8f4;
+  color: #3d3558;
+  font-variant-numeric: tabular-nums;
+}
+.inv-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.inv-tobuy-total { margin: -2px 0 10px; }
+.inv-estimate-detail { margin: 0 0 10px; }
+.inv-estimate-actions {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.inv-estimate-btn { min-height: 44px; font-size: 0.88rem; }
 .inv-value-summary { margin: 6px 0 4px; }
 .inv-value-rooms {
   margin: 0 0 10px;
@@ -2605,6 +2625,7 @@ button.inv-item-row.line-main .line-amount {
   .inv-badge-expiry { background: #3a3018; color: #f0d59a; }
   .inv-badge-lent { background: #24303a; color: #b8d4e8; }
   .inv-badge-value { background: #1e3a32; color: #b8ead8; }
+  .inv-badge-estimate { background: #2d2a3a; color: #d4ccef; }
 }
 .swipe-return {
   background: var(--emphasis-bg);

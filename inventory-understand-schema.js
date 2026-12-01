@@ -51,8 +51,21 @@ const SEARCH_SCHEMA = `{
   ]
 }`;
 
+const PRICE_SCHEMA = `{
+  "amount_gbp": 0,
+  "range_low_gbp": 0,
+  "range_high_gbp": 0,
+  "note": "short"
+}`;
+
 export function systemPrompt(mode, context) {
   const ctx = JSON.stringify(context);
+  if (mode === "price") {
+    return `You estimate typical UK high-street or major online retail prices for one household item. `
+      + `Output ONLY valid JSON (no markdown):\n${PRICE_SCHEMA}\n`
+      + `amount_gbp: best single typical price today (whole pounds where sensible). range_*: plausible retail spread. `
+      + `This is a rough guide only — ignore warranty or insurance value.`;
+  }
   if (mode === "update") {
     return `You parse household inventory updates from dictated English. Output ONLY valid JSON matching this schema (no markdown):\n${UPDATE_SCHEMA}\n`
       + `Rules: copy item names from the user's words exactly — do not paraphrase or merge quantity phrases into the item name; put counts in count (integer) when stated ("three of them" → count 3). `
