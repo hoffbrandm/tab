@@ -2506,6 +2506,61 @@ textarea:focus-visible { outline: 3px solid #9bd9c6; outline-offset: 2px; }
   margin: 8px 0 4px;
 }
 .inv-estimate-btn { min-height: 44px; font-size: 0.88rem; }
+.inv-scan-btn { min-height: 44px; }
+.inv-scan-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.inv-scan-thumb {
+  display: block;
+  width: min(100%, 200px);
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  margin: 0 0 12px;
+}
+.inv-scan-review-list {
+  display: grid;
+  gap: 14px;
+  max-height: min(52dvh, 420px);
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.inv-scan-review-row {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--field-bg);
+  display: grid;
+  gap: 10px;
+}
+.inv-scan-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.inv-scan-count-input {
+  width: 4.5rem;
+  min-height: 44px;
+  text-align: center;
+  font-weight: 700;
+}
+.inv-scan-step {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.inv-scan-mode {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.inv-scan-match { margin: 0; }
 .inv-value-summary { margin: 6px 0 4px; }
 .inv-value-rooms {
   margin: 0 0 10px;

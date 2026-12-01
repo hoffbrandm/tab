@@ -89,6 +89,8 @@ test("the real app publishes every module it imports, and only those", () => {
     "inventory-model-tokens.js",
     "inventory-name-cleanup.js",
     "inventory-offline-cache.js",
+    "inventory-photo-scan-ai.js",
+    "inventory-photo-scan.js",
     "inventory-places.js",
     "inventory-price-ai.js",
     "inventory-price-estimate.js",

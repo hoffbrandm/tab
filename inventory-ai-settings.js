@@ -20,6 +20,7 @@ export function emptyAiSettings() {
     apiKey: "",
     smartUnderstanding: true,
     priceEstimates: true,
+    photoScan: true,
     geminiModel: DEFAULT_GEMINI_MODEL,
   };
 }
@@ -37,10 +38,11 @@ export function readAiSettings(storage) {
     if (!AI_PROVIDER_IDS.includes(provider)) provider = "gemini";
     const smartUnderstanding = raw.smartUnderstanding !== false;
     const priceEstimates = raw.priceEstimates !== false;
+    const photoScan = raw.photoScan !== false;
     const geminiModel = raw.geminiModel === undefined && apiKey
       ? DEFAULT_GEMINI_MODEL
       : normalizeGeminiModelStored(raw.geminiModel);
-    return { provider, apiKey, smartUnderstanding, priceEstimates, geminiModel };
+    return { provider, apiKey, smartUnderstanding, priceEstimates, photoScan, geminiModel };
   } catch {
     return emptyAiSettings();
   }
@@ -58,6 +60,7 @@ export function writeAiSettings(storage, partial) {
     apiKey: next.apiKey,
     smartUnderstanding: next.smartUnderstanding !== false,
     priceEstimates: next.priceEstimates !== false,
+    photoScan: next.photoScan !== false,
     geminiModel: next.geminiModel || DEFAULT_GEMINI_MODEL,
   }));
   return next;
@@ -69,4 +72,8 @@ export function smartUnderstandingAvailable(settings = readAiSettings()) {
 
 export function priceEstimatesEnabled(settings = readAiSettings()) {
   return Boolean(settings.apiKey?.trim() && settings.priceEstimates !== false);
+}
+
+export function photoScanEnabled(settings = readAiSettings()) {
+  return Boolean(settings.apiKey?.trim() && settings.photoScan !== false);
 }

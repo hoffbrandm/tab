@@ -172,6 +172,7 @@ import {
 import { createInventoryStore, createMemoryInventoryStore } from "./inventory-store.js";
 import {
   compressImageFile,
+  compressImageForScan,
   emptyMediaStore,
   mediaDataUrl,
 } from "./inventory-media.js";
@@ -184,6 +185,7 @@ import {
   AI_MODEL_IDS,
   displayGeminiModel,
   INV_AI_STORAGE_KEY,
+  photoScanEnabled,
   priceEstimatesEnabled,
   readAiSettings,
   smartUnderstandingAvailable,
@@ -201,6 +203,13 @@ import {
   parsePriceEstimate,
   shoppingEstimateTotal,
 } from "./inventory-price-estimate.js";
+import { scanInventoryPhoto } from "./inventory-photo-scan-ai.js";
+import {
+  applyScanRowsToInventory,
+  buildScanReviewRows,
+  rowsFromFormData,
+  validatePhotoScanPayload,
+} from "./inventory-photo-scan.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
 import {
   buildRulesAddProposal,
@@ -1854,6 +1863,8 @@ function modalMarkup() {
     "inv-dup-merge": inventoryDupMergeForm,
     "inv-dup-dismiss-all": inventoryDupDismissAllForm,
     "inv-row-photo": inventoryRowPhotoViewForm,
+    "inv-photo-scan-busy": inventoryPhotoScanBusyForm,
+    "inv-photo-scan-review": inventoryPhotoScanReviewForm,
   };
   return kinds[modal.kind] ? kinds[modal.kind]() : "";
 }
@@ -2721,6 +2732,19 @@ function openLocalWorkbook() {
       else openItem(kind, list, id);
     },
     aiSettings: () => readAiSettings(localStorage),
+    async runPhotoScanFromFile(file) {
+      await startPhotoScanFromFile(file);
+    },
+    openPhotoScanReviewFixture(itemRows, previewDataUrl = "") {
+      const payload = validatePhotoScanPayload({ items: itemRows });
+      if (!payload) throw new Error("Invalid photo scan fixture.");
+      modal = {
+        kind: "inv-photo-scan-review",
+        previewSrc: previewDataUrl || "",
+        rows: buildScanReviewRows(inventory, payload),
+      };
+      renderModal();
+    },
   };
   history.replaceState(null, "", `${location.pathname}#/home`);
   render();
@@ -3166,6 +3190,13 @@ document.addEventListener("change", async (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.dataset?.action === "inv-photo-scan-file") {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    await startPhotoScanFromFile(file);
+    return;
+  }
   if (event.target.dataset?.action === "inv-row-photo-file") {
     const file = event.target.files?.[0];
     const itemId = invRowPhotoTargetId;
@@ -3244,6 +3275,7 @@ document.addEventListener("submit", (event) => {
     "inv-place-delete-form": saveInventoryPlaceDelete,
     "inv-ai-settings-form": saveInventoryAiSettings,
     "inv-dup-merge-form": saveInventoryDupMerge,
+    "inv-photo-scan-review-form": savePhotoScanReview,
   };
   const handler = handlers[event.target.id];
   if (handler) handler(event);
@@ -4596,6 +4628,7 @@ function inventoryScreen() {
       ${offlineNote}
       ${inventoryUnifiedSection()}
       ${inventoryNearDupSection()}
+      ${inventoryPhotoScanEntryMarkup()}
       ${inventoryValueSummaryMarkup()}
       <div class="inv-switch" role="tablist">
         <button type="button" role="tab" class="${inventoryView === "items" ? "on" : ""}" aria-selected="${inventoryView === "items"}" data-action="inv-view" data-id="items">Everything${count ? ` (${count})` : ""}</button>
@@ -4603,6 +4636,7 @@ function inventoryScreen() {
       </div>
       ${inventoryView === "shop" ? shoppingMarkup(toBuy) : itemsMarkup()}
       <input type="file" id="inv-row-photo-file" class="visually-hidden" accept="image/*" capture="environment" data-action="inv-row-photo-file" tabindex="-1" aria-hidden="true" />
+      <input type="file" id="inv-photo-scan-file" class="visually-hidden" accept="image/*" capture="environment" data-action="inv-photo-scan-file" tabindex="-1" aria-hidden="true" />
       <p class="helper inv-smart" data-smart-state>${smartLine()}</p>`;
   }
   return shell({
@@ -4789,6 +4823,56 @@ function inventoryLocationsForm() {
       <ul class="inv-loc-box-list">${loose.map(boxRow).join("")}</ul>
     </section>` : ""}
     <button class="primary wide" type="button" data-action="modal-close">Done</button>
+  </form>`;
+}
+
+function inventoryPhotoScanBusyForm() {
+  const src = modal.previewSrc || "";
+  return `<div id="inv-photo-scan-busy">${modalHead("Scanning photo")}
+    <p class="helper">Reading the photo and counting items…</p>
+    ${src ? `<img class="inv-scan-thumb" src="${src}" alt="" width="160" height="160" />` : ""}
+  </div>`;
+}
+
+function inventoryPhotoScanReviewForm() {
+  const rows = modal.rows || [];
+  const src = modal.previewSrc || "";
+  const rowMarkup = rows.map((row) => {
+    const conf = row.confidence != null ? `Model confidence ${Math.round(row.confidence * 100)}%` : "";
+    const matchHint = row.existingId
+      ? `<p class="helper inv-scan-match">Matches <strong>${esc(row.existingName)}</strong> in your list</p>`
+      : "";
+    const modeField = row.existingId
+      ? `<fieldset class="inv-scan-mode">
+          <legend>Add how?</legend>
+          <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="existing" ${row.mode === "existing" ? "checked" : ""} />
+          <span>Add to existing (+count)</span></label>
+          <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="new" ${row.mode === "new" ? "checked" : ""} />
+          <span>Save as new item</span></label>
+        </fieldset>`
+      : `<input type="hidden" name="scanMode_${esc(row.key)}" value="new" />`;
+    return `<article class="inv-scan-review-row">
+      <label class="check-row inv-scan-include"><input type="checkbox" name="scanInclude_${esc(row.key)}" ${row.include ? "checked" : ""} />
+      <span>Include</span></label>
+      <label>Name<input name="scanName_${esc(row.key)}" value="${esc(row.name)}" maxlength="80" autocomplete="off" /></label>
+      <span class="inv-count-label">Count (estimate)
+        <span class="inv-scan-count">
+          <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${esc(row.key)}" data-extra="-1" aria-label="Fewer">−</button>
+          <input type="number" class="inv-scan-count-input" name="scanCount_${esc(row.key)}" min="1" max="9999" value="${esc(String(row.count))}" inputmode="numeric" />
+          <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${esc(row.key)}" data-extra="1" aria-label="More">+</button>
+        </span>
+      </span>
+      ${conf ? `<p class="helper">${esc(conf)}</p>` : ""}
+      ${matchHint}
+      ${modeField}
+    </article>`;
+  }).join("");
+  return `<form id="inv-photo-scan-review-form">${modalHead("Check scan results")}
+    <p class="helper">Counts are estimates — check each row. The photo is not saved to your gist.</p>
+    ${src ? `<img class="inv-scan-thumb" src="${src}" alt="" width="120" height="120" />` : ""}
+    <div class="inv-scan-review-list sheet-scroll">${rowMarkup || "<p class=\"helper\">Nothing recognised.</p>"}</div>
+    <button type="submit" class="primary wide">Confirm</button>
+    <button type="button" class="secondary wide" data-action="close-modal">Cancel</button>
   </form>`;
 }
 
@@ -5437,6 +5521,13 @@ function inventoryValueSummaryMarkup() {
   return `${total}${breakdown}<p class="helper inv-actions-row"><button type="button" class="secondary inv-insurance-btn" data-action="inv-insurance-print">Insurance report</button></p>`;
 }
 
+function inventoryPhotoScanEntryMarkup() {
+  return `<p class="helper inv-actions-row inv-scan-row">
+    <button type="button" class="secondary inv-scan-btn" data-action="inv-photo-scan-pick">Scan photo</button>
+    <span class="optional">Camera or library · counts are estimates</span>
+  </p>`;
+}
+
 function openInsurancePrintReport() {
   if (!inventoryReady()) return;
   const html = buildInsuranceReportHtml(inventory, inventoryMedia);
@@ -5666,6 +5757,7 @@ function inventoryAiSettingsForm() {
     <p class="helper">Google Gemini (free tier) is recommended. Only item names, aliases and known places are sent to the model — nothing else from your household. The API key is stored in <strong>localStorage</strong> on this device only (key <code>${INV_AI_STORAGE_KEY}</code>), never in your gist.</p>
     <label class="check-row"><input type="checkbox" name="smartUnderstanding" ${settings.smartUnderstanding ? "checked" : ""} /><span>Use Smart understanding when a key is saved</span></label>
     <label class="check-row"><input type="checkbox" name="priceEstimates" ${settings.priceEstimates !== false ? "checked" : ""} /><span>Price helper (AR bot) — rough UK retail estimates from the same key</span></label>
+    <label class="check-row"><input type="checkbox" name="photoScan" ${settings.photoScan !== false ? "checked" : ""} /><span>Photo scan — count items from a camera photo using the same key</span></label>
     <label>Provider<select name="provider">
       <option value="gemini" ${settings.provider === "gemini" ? "selected" : ""}>Google Gemini — ${esc(displayGeminiModel(settings))} (recommended)</option>
       <option value="anthropic" ${settings.provider === "anthropic" ? "selected" : ""}>Anthropic — ${AI_MODEL_IDS.anthropic}</option>
@@ -5683,6 +5775,7 @@ function saveInventoryAiSettings(event) {
   writeAiSettings(localStorage, {
     smartUnderstanding: Boolean(data.get("smartUnderstanding")),
     priceEstimates: Boolean(data.get("priceEstimates")),
+    photoScan: Boolean(data.get("photoScan")),
     provider: String(data.get("provider") || "gemini"),
     apiKey: String(data.get("apiKey") || ""),
   });
@@ -5751,6 +5844,7 @@ function inventoryItemForm() {
     ${stockField(p.stock, p.count ?? item?.count)}
     ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence })}
     ${item ? inventoryPriceEstimateFields(item) : ""}
+    ${inventoryPhotoScanEntryMarkup()}
     ${inventoryPhotoField(item)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
@@ -6083,12 +6177,86 @@ function undoInventory() {
   lastInventoryUndo = null;
   if (!undo) return;
   changeInventory(() => {
+    if (undo.scanBatch?.length) {
+      for (const entry of undo.scanBatch) {
+        if (entry.before) {
+          const idx = inventory.items.findIndex((row) => row.id === entry.id);
+          if (idx >= 0) inventory.items[idx] = structuredClone(entry.before);
+          else restoreItem(inventory, entry.before, entry.before);
+        } else {
+          removeItem(inventory, entry.id);
+        }
+      }
+      return;
+    }
     if (undo.before) restoreItem(inventory, undo.before, undo.before);
     else removeItem(inventory, undo.id);
   });
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
   showToast("Undone");
+}
+
+async function startPhotoScanFromFile(file) {
+  if (!file || !inventoryReady()) return;
+  const settings = readAiSettings(localStorage);
+  if (!photoScanEnabled(settings)) {
+    showToast("Add an API key under Smart understanding.");
+    openInventoryAiSettings();
+    return;
+  }
+  try {
+    const compressed = await compressImageForScan(file);
+    const previewSrc = mediaDataUrl({ mime: compressed.mime, data: compressed.data });
+    modal = {
+      kind: "inv-photo-scan-busy",
+      previewSrc,
+      scanImage: { mime: compressed.mime, data: compressed.data },
+    };
+    renderModal({ focus: false });
+    const result = await scanInventoryPhoto(
+      { mime: compressed.mime, data: compressed.data },
+      { settings, fetchImpl: fetch },
+    );
+    if (!result.ok) {
+      modal = null;
+      renderModal();
+      showToast(result.message || "Could not scan that photo.");
+      return;
+    }
+    const rows = buildScanReviewRows(inventory, result.payload);
+    modal = {
+      kind: "inv-photo-scan-review",
+      previewSrc,
+      rows,
+    };
+    renderModal();
+  } catch (error) {
+    modal = null;
+    renderModal();
+    showToast(error.message || "Could not scan that photo.");
+  }
+}
+
+function savePhotoScanReview(event) {
+  event.preventDefault();
+  if (modal?.kind !== "inv-photo-scan-review") return;
+  const data = new FormData(event.target);
+  const rows = rowsFromFormData(data, modal.rows).filter((row) => row.include);
+  if (!rows.length) return showFormError("Include at least one item.", event.target);
+  let touched = [];
+  const ok = changeInventory(() => {
+    touched = applyScanRowsToInventory(inventory, rows, applyUpdate);
+  });
+  if (!ok || !touched.length) return;
+  lastInventoryUndo = { scanBatch: touched };
+  modal = null;
+  renderModal();
+  if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
+  render();
+  inventoryQueue.schedule();
+  const n = touched.length;
+  showToast(`Saved ${n} item${n === 1 ? "" : "s"} from scan`, { action: "inv-undo", actionLabel: "Undo" });
 }
 
 function markBought(id) {
@@ -6268,6 +6436,24 @@ function handleInventoryClick(action, target, event) {
   if (action === "inv-insurance-print") {
     event.preventDefault();
     openInsurancePrintReport();
+  }
+  if (action === "inv-photo-scan-pick") {
+    event.preventDefault();
+    if (!photoScanEnabled(readAiSettings(localStorage))) {
+      showToast("Turn on Photo scan in Smart understanding (needs an API key).");
+      openInventoryAiSettings();
+      return;
+    }
+    document.getElementById("inv-photo-scan-file")?.click();
+  }
+  if (action === "inv-scan-count-delta" && id) {
+    event.preventDefault();
+    if (modal?.kind !== "inv-photo-scan-review") return;
+    const input = document.querySelector(`input[name="scanCount_${id}"]`);
+    if (!input) return;
+    const step = Number(extra) || 0;
+    const next = Math.max(1, Math.min(9999, (Number(input.value) || 1) + step));
+    input.value = String(next);
   }
   if (action === "inv-price-estimate" && id) {
     event.preventDefault();
