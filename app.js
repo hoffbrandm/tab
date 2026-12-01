@@ -6439,7 +6439,7 @@ function handleInventoryClick(action, target, event) {
   }
   if (action === "inv-photo-scan-pick") {
     event.preventDefault();
-  if (!photoScanEnabled(readAiSettings(localStorage))) {
+    if (!photoScanEnabled(readAiSettings(localStorage))) {
       showToast("Turn on Photo scan in Smart understanding (needs an API key).");
       openInventoryAiSettings();
       return;
