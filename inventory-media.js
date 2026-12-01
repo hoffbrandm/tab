@@ -70,6 +70,11 @@ function canvasToBlob(canvas, mime, quality) {
 }
 
 /** Compress to ~100KB JPEG or WebP in the browser. */
+/** Ephemeral scan upload — larger budget, not stored in the gist. */
+export async function compressImageForScan(file) {
+  return compressImageFile(file, { targetBytes: 320_000, maxEdge: MEDIA_MAX_EDGE });
+}
+
 export async function compressImageFile(file, { targetBytes = MEDIA_TARGET_BYTES, maxEdge = MEDIA_MAX_EDGE } = {}) {
   if (!file || !/^image\//i.test(file.type)) throw new Error("Choose a photo (JPEG, PNG, or WebP).");
   if (file.size > MEDIA_MAX_UPLOAD_BYTES) throw new Error("That photo is too large to upload here.");

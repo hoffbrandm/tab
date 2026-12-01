@@ -51,6 +51,19 @@ const SEARCH_SCHEMA = `{
   ]
 }`;
 
+const PHOTO_SCAN_SCHEMA = `{
+  "items": [
+    {
+      "name": "short item name",
+      "count": 1,
+      "location_guess": "",
+      "category": "",
+      "confidence": 0.0,
+      "note": ""
+    }
+  ]
+}`;
+
 const PRICE_SCHEMA = `{
   "amount_gbp": 0,
   "range_low_gbp": 0,
@@ -60,6 +73,13 @@ const PRICE_SCHEMA = `{
 
 export function systemPrompt(mode, context) {
   const ctx = JSON.stringify(context);
+  if (mode === "photo-scan") {
+    return `You count and identify household inventory items visible in a photo (drawer, box, pile). `
+      + `Output ONLY valid JSON (no markdown):\n${PHOTO_SCAN_SCHEMA}\n`
+      + `Rules: name each distinct item type (not each physical piece unless clearly separate products). `
+      + `count is your best estimate of how many visible units. confidence 0–1. location_guess is a room/box if obvious. `
+      + `These counts are estimates — be conservative when unsure. UK English names.`;
+  }
   if (mode === "price") {
     return `You estimate typical UK high-street or major online retail prices for one household item. `
       + `Output ONLY valid JSON (no markdown):\n${PRICE_SCHEMA}\n`
