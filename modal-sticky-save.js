@@ -89,6 +89,12 @@ function wireStickySubmit(form) {
   });
 }
 
+function wirePrebuiltSheetForms() {
+  document.querySelectorAll("#modal-root form[data-sheet-enhanced]").forEach((form) => {
+    if (form.querySelector(".sheet-save-bar")) wireStickySubmit(form);
+  });
+}
+
 export function enhanceAllSheetSaves() {
   const modal = document.querySelector("#modal-root .modal");
   if (modal) enhanceSheetSave(modal);
@@ -96,4 +102,5 @@ export function enhanceAllSheetSaves() {
   if (inline) enhanceSheetSave(inline);
   const homeCard = document.getElementById("home-card-form");
   if (homeCard) enhanceSheetSave(homeCard);
+  wirePrebuiltSheetForms();
 }
