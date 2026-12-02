@@ -4867,12 +4867,16 @@ function inventoryPhotoScanReviewForm() {
       ${modeField}
     </article>`;
   }).join("");
-  return `<form id="inv-photo-scan-review-form">${modalHead("Check scan results")}
-    <p class="helper">Counts are estimates — check each row. The photo is not saved to your gist.</p>
-    ${src ? `<img class="inv-scan-thumb" src="${src}" alt="" width="120" height="120" />` : ""}
-    <div class="inv-scan-review-list sheet-scroll">${rowMarkup || "<p class=\"helper\">Nothing recognised.</p>"}</div>
-    <button type="submit" class="primary wide">Confirm</button>
-    <button type="button" class="secondary wide" data-action="close-modal">Cancel</button>
+  return `<form id="inv-photo-scan-review-form" class="inv-scan-review-sheet" data-sheet-enhanced="1">${modalHead("Check scan results")}
+    <header class="sheet-header">
+      <p class="helper">Counts are estimates — check each row. The photo is not saved to your gist.</p>
+      ${src ? `<img class="inv-scan-thumb" src="${src}" alt="" width="120" height="120" />` : ""}
+    </header>
+    <div class="sheet-scroll inv-scan-review-list">${rowMarkup || "<p class=\"helper\">Nothing recognised.</p>"}</div>
+    <div class="sheet-save-bar" role="group" aria-label="Confirm scan">
+      <button type="submit" class="primary wide">Confirm</button>
+      <button type="button" class="secondary wide" data-action="close-modal">Cancel</button>
+    </div>
   </form>`;
 }
 
