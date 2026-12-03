@@ -221,6 +221,49 @@ test("household lines are normalised and unknown fields are dropped", () => {
   assert.equal(parsed.household.annualBills[0].month, 6);
 });
 
+test("annual bills keep optional supplier and policy number", () => {
+  const parsed = parseStore({
+    version: 1,
+    friends: [],
+    transactions: [],
+    household: {
+      ...emptyHousehold(),
+      annualBills: [{
+        id: "a-1",
+        name: "Car insurance",
+        amountPence: 45000,
+        month: 9,
+        supplier: "  Example Insurer  ",
+        policyNumber: " POL-123456 ",
+        dropped: true,
+      }],
+    },
+  });
+  const bill = parsed.household.annualBills[0];
+  assert.equal(bill.supplier, "Example Insurer");
+  assert.equal(bill.policyNumber, "POL-123456");
+  assert.equal("dropped" in bill, false);
+  const roundTrip = parseStore({ version: 1, friends: [], transactions: [], household: { ...emptyHousehold(), annualBills: [bill] } });
+  assert.equal(roundTrip.household.annualBills[0].supplier, "Example Insurer");
+  assert.equal(roundTrip.household.annualBills[0].policyNumber, "POL-123456");
+});
+
+test("annual bills without supplier fields still parse", () => {
+  const parsed = parseStore({
+    version: 1,
+    friends: [],
+    transactions: [],
+    household: {
+      ...emptyHousehold(),
+      annualBills: [{ id: "a-1", name: "MOT", amountPence: 5500 }],
+    },
+  });
+  const bill = parsed.household.annualBills[0];
+  assert.equal(bill.name, "MOT");
+  assert.equal("supplier" in bill, false);
+  assert.equal("policyNumber" in bill, false);
+});
+
 test("household amounts must be whole pence", () => {
   assert.throws(() => parseStore({
     version: 1,
