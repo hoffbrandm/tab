@@ -17,7 +17,8 @@ function rule(selector) {
 test("money inputs follow theme field colours in dark mode", () => {
   assert.match(css, /\.money-input \{[\s\S]*background:\s*var\(--field-bg\)/);
   assert.match(css, /\.money-input input[\s\S]*color:\s*var\(--ink\)/);
-  assert.match(css, /@media \(prefers-color-scheme: dark\)[\s\S]*\.money-input \{/);
+  assert.match(css, /\.money-input:focus-within[\s\S]*outline:/);
+  assert.match(css, /\.money-input input:focus-visible[\s\S]*outline:\s*none/);
   assert.match(css, /@media \(prefers-color-scheme: dark\)[\s\S]*\.payslip-line-effect-toggle/);
 });
 

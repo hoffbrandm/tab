@@ -2737,6 +2737,11 @@ function openLocalWorkbook() {
       places: inventory.places || [],
       containers: inventory.containers || [],
     })),
+    patchLocalHousehold(mutator) {
+      if (!localSession) throw new Error("Local workbook only.");
+      withStoreUpdate(() => mutator(household()));
+      render();
+    },
     openSheet(kind, list, id) {
       if (kind === "transaction-expense") openTransaction("expense", list);
       else if (kind === "transaction-repayment") openTransaction("repayment", list);
