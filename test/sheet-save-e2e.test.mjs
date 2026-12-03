@@ -273,10 +273,12 @@ test("WebKit 390px: annual bill and pot forms save", async (t) => {
   await ensureTabE2e(page, port);
   await page.goto(`http://127.0.0.1:${port}/#/annual`);
   await page.locator('[data-action="add-annual"]').filter({ hasText: /annual/i }).first().tap();
-  await page.fill('#annual-form input[name="name"]', "Insurance");
+  await page.fill('#annual-form input[name="name"]', "Car insurance");
   await page.fill('#annual-form input[name="amount"]', "600");
+  await page.fill('#annual-form input[name="supplier"]', "Example Insurer");
+  await page.fill('#annual-form input[name="policyNumber"]', "POL-123456");
   await tapStickySave(page, "annual-form");
-  await page.waitForFunction(() => window.__tabE2e.household().annualBills.some((b) => b.name === "Insurance"));
+  await page.waitForFunction(() => window.__tabE2e.household().annualBills.some((b) => b.name === "Car insurance"));
   await assertSheetClosed(page);
 
   await ensureTabE2e(page, port);
@@ -289,7 +291,10 @@ test("WebKit 390px: annual bill and pot forms save", async (t) => {
   await assertSheetClosed(page);
 
   const hh = await page.evaluate(() => window.__tabE2e.household());
-  assert.ok(hh.annualBills.some((b) => b.name === "Insurance"));
+  const annual = hh.annualBills.find((b) => b.name === "Car insurance");
+  assert.ok(annual);
+  assert.equal(annual.supplier, "Example Insurer");
+  assert.equal(annual.policyNumber, "POL-123456");
   assert.ok(hh.pots.some((p) => p.name === "Emergency"));
   await browser.close();
 });

@@ -268,6 +268,14 @@ test("a planned expense can be cash, and a card one can name its day", () => {
   assert.match(app, /oneOffDueLabel\(item\)\.replace\("Planned", "Card"\)/);
 });
 
+test("annual bill form and list show optional supplier and policy number", () => {
+  assert.match(app, /function annualForm\(\) \{[\s\S]*name="supplier"/);
+  assert.match(app, /function annualForm\(\) \{[\s\S]*name="policyNumber"/);
+  assert.match(app, /function annualBillMeta\(item\)/);
+  assert.match(app, /detail2: annualBillMeta\(item\)/);
+  assert.match(app, /function lineRow\(\{[\s\S]*detail2/);
+});
+
 test("regularly cleared lists swipe left to delete; setup entities do not", () => {
   assert.match(app, /removeAction: "remove-oneoff"/);
   assert.match(app, /removeAction: "remove-monthly"/);

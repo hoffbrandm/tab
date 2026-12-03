@@ -703,10 +703,10 @@ function moneyControl({ id = "", name = "", pence = 0, value, extra = "", requir
   return `<div class="money-input"><span class="money-prefix" aria-hidden="true">£</span><input${id ? ` id="${esc(id)}"` : ""}${name ? ` name="${esc(name)}"` : ""}${required ? " required" : ""} inputmode="decimal" value="${esc(shown)}" placeholder="${esc(placeholder)}" autocomplete="off"${extra ? ` ${extra}` : ""} /></div>`;
 }
 
-function lineRow({ edit, id, title, detail, amount, tickAction, ticked, tickLabel, tickId, removeAction, removeLabel = "Delete" }) {
+function lineRow({ edit, id, title, detail, detail2, amount, tickAction, ticked, tickLabel, tickId, removeAction, removeLabel = "Delete" }) {
   const inner = `${tickAction ? `<button class="tick${ticked ? " on" : ""}" type="button" data-action="${tickAction}" data-id="${esc(tickId || id)}" aria-pressed="${ticked ? "true" : "false"}" aria-label="${esc(tickLabel || (ticked ? "Done" : "Not done"))}"><span class="tick-box" aria-hidden="true">${ticked ? "✓" : ""}</span></button>` : ""}
     <button class="line-main" type="button" data-action="${edit}" data-id="${esc(id)}">
-      <span class="line-copy"><strong>${esc(title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}</span>
+      <span class="line-copy"><strong>${esc(title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}${detail2 ? `<small>${esc(detail2)}</small>` : ""}</span>
       <span class="line-amount">${amount}</span>
     </button>`;
   if (!removeAction) return `<article class="line">${inner}</article>`;
@@ -1383,6 +1383,11 @@ function oneOffRow(item) {
   });
 }
 
+function annualBillMeta(item) {
+  const parts = [item.supplier, item.policyNumber].map((value) => String(value || "").trim()).filter(Boolean);
+  return parts.join(" · ");
+}
+
 function annualScreen() {
   const items = household().annualBills;
   const reserve = items.length ? Math.round(items.reduce((sum, item) => sum + item.amountPence, 0) / 12) : 0;
@@ -1401,6 +1406,7 @@ function annualScreen() {
           id: item.id,
           title: item.name,
           detail: item.month ? `Usually ${monthName(item.month)}` : "Any month",
+          detail2: annualBillMeta(item),
           amount: formatMoney(item.amountPence),
           removeAction: "remove-annual",
           removeLabel: "Delete",
@@ -2208,6 +2214,8 @@ function annualForm() {
         return `<option value="${month}" ${item.month === month ? "selected" : ""}>${label}</option>`;
       }).join("")}</select>
     </label>
+    <label>Supplier <span class="optional">optional</span><input maxlength="80" name="supplier" value="${esc(item.supplier)}" placeholder="Example Insurer" autocomplete="off" /></label>
+    <label>Policy number <span class="optional">optional</span><input maxlength="80" name="policyNumber" value="${esc(item.policyNumber)}" placeholder="POL-123456" autocomplete="off" /></label>
     <p class="form-error" id="form-error"></p>
     <button class="primary wide" type="submit">${item.id ? "Save bill" : "Add bill"}</button>
     ${item.id ? '<button class="danger-link" type="button" data-action="confirm-delete-annual">Delete bill</button>' : ""}
@@ -3525,7 +3533,7 @@ async function saveTransaction(event) {
   showToast(editing ? "Entry updated" : type === "expense" ? "Expense added" : "Transfer recorded");
 }
 
-async function saveNamedMoney(event, { list, build, toastAdd, toastEdit }) {
+async function saveNamedMoney(event, { list, build, toastAdd, toastEdit, afterAssign }) {
   event.preventDefault();
   const data = new FormData(event.target);
   let payload;
@@ -3544,6 +3552,7 @@ async function saveNamedMoney(event, { list, build, toastAdd, toastEdit }) {
       const current = collection.find((item) => item.id === existingId);
       if (!current) throw new Error("That line is gone.");
       Object.assign(current, payload);
+      afterAssign?.(current, data, payload);
     } else {
       collection.push({ id: uid(), ...payload });
     }
@@ -3883,7 +3892,15 @@ async function saveAnnual(event) {
         amountPence: requireMoney(data.get("amount"), "amount"),
       };
       if (data.get("month")) payload.month = Number(data.get("month"));
+      const supplier = String(data.get("supplier") || "").trim();
+      const policyNumber = String(data.get("policyNumber") || "").trim();
+      if (supplier) payload.supplier = supplier;
+      if (policyNumber) payload.policyNumber = policyNumber;
       return payload;
+    },
+    afterAssign: (current, data) => {
+      if (!String(data.get("supplier") || "").trim()) delete current.supplier;
+      if (!String(data.get("policyNumber") || "").trim()) delete current.policyNumber;
     },
   });
 }

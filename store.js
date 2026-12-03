@@ -628,6 +628,13 @@ export function gistPayslipsNeedRewrite(rawStore, parsedStore) {
   return JSON.stringify(rawShape) !== JSON.stringify(parsedShape);
 }
 
+function optionalAnnualText(value, label, max = 80) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (text.length > max) throw new StoreError(`${label} is too long.`);
+  return text;
+}
+
 function parseAnnualBill(item) {
   if (!item || typeof item !== "object" || Array.isArray(item)) {
     throw new StoreError("Each annual bill must be an object.");
@@ -644,6 +651,10 @@ function parseAnnualBill(item) {
     }
     parsed.month = month;
   }
+  const supplier = optionalAnnualText(item.supplier, "Annual bill supplier");
+  const policyNumber = optionalAnnualText(item.policyNumber, "Annual bill policy number");
+  if (supplier) parsed.supplier = supplier;
+  if (policyNumber) parsed.policyNumber = policyNumber;
   return parsed;
 }
 
