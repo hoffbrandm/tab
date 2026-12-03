@@ -20,6 +20,7 @@
   --dock-active-fg: #18201e;
   --field-bg: #ffffff;
   --field-border: #d7d6d0;
+  --field-placeholder: #6b6f68;
   font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif;
   color: var(--ink);
   background: var(--canvas);
@@ -46,6 +47,7 @@
     --dock-active-fg: #f5f5f2;
     --field-bg: #2e3331;
     --field-border: #4a524e;
+    --field-placeholder: #9aa39c;
     --green: #72cbb3;
   }
   .secondary {
@@ -73,6 +75,34 @@
   .inv-stock.low { background: #3a3018; color: #f0d59a; }
   .inv-stock.out { background: #3a221e; color: #f0b5aa; }
   --red: #f0a89a;
+  .modal-head {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .close {
+    background: var(--surface-raised);
+    color: var(--ink);
+    border: 1px solid var(--field-border);
+  }
+  .payslip-line-effect-toggle {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink);
+  }
+  .payslip-line-effect-toggle.plus {
+    background: rgba(114, 203, 179, 0.2);
+    color: #b8ead8;
+  }
+  .payslip-line-effect-toggle.minus {
+    background: rgba(240, 168, 154, 0.18);
+    color: #ffd5ce;
+  }
+  .payslip-line-effect.plus { color: #8fd9c4; }
+  .payslip-line-effect.minus { color: var(--red); }
+  .modal .primary,
+  .modal .primary.wide {
+    background: var(--emphasis-bg);
+    color: var(--emphasis-fg);
+  }
   .modal .secondary,
   .modal .inv-loc-btn.secondary {
     background: #3a403d;
@@ -630,10 +660,11 @@ select {
   align-items: center;
   min-width: 0;
   min-height: 51px;
-  border: 1px solid #d7d6d0;
+  border: 1px solid var(--field-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--field-bg);
   overflow: hidden;
+  color-scheme: inherit;
 }
 .money-input .money-prefix {
   flex: 0 0 auto;
@@ -663,11 +694,12 @@ select {
   font-size: 1.12rem;
   font-weight: 750;
   line-height: 1.2;
+  color: var(--ink);
 }
 /* An empty amount was set in the same bold as a typed one, so a placeholder
    0.00 read as a figure someone had entered. */
-input::placeholder { color: #9a9a93; font-weight: 500; }
-.money-input input::placeholder { font-weight: 600; }
+input::placeholder { color: var(--field-placeholder); font-weight: 500; }
+.money-input input::placeholder { color: var(--field-placeholder); font-weight: 600; }
 
 fieldset { padding: 0; border: 0; }
 legend { padding: 0; margin-bottom: 7px; }
@@ -1770,9 +1802,9 @@ fieldset > .money-input input,
 }
 textarea {
   width: 100%;
-  border: 1px solid #d7d6d0;
+  border: 1px solid var(--field-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--field-bg);
   padding: 12px 13px;
   color: var(--ink);
   font-size: 16px;

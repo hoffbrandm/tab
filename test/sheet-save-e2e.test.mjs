@@ -206,11 +206,15 @@ test("WebKit 390px: payslip category and payslip forms save", async (t) => {
   assert.ok(hh.payslipCategories.some((c) => c.label === "Gym"));
 
   await page.evaluate(() => window.__tabE2e.openSheet("payslip"));
+  await page.fill('#payslip-form input[name="periodMonth"]', "2026-11");
   await page.fill('#payslip-form input[name="statedNet"]', "2500");
   await tapStickySave(page, "payslip-form");
   await assertSheetClosed(page);
   hh = await page.evaluate(() => window.__tabE2e.household());
-  assert.ok(hh.payslips.some((p) => p.statedNetPence === 250000));
+  const slip = hh.payslips.find((p) => p.statedNetPence === 250000);
+  assert.ok(slip);
+  assert.equal(slip.periodMonth, "2026-11");
+  assert.equal(slip.moneyLandsMonth, "2026-12");
   await browser.close();
 });
 

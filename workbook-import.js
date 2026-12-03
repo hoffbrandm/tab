@@ -5,6 +5,7 @@ import {
   looksLikeDailyEnvelope,
   monthKey,
   rememberPayslipCategories,
+  payslipDerivedLandingMonth,
   ukTaxYearFromDate,
   upsertMonthSnapshot,
 } from "./household.js";
@@ -429,7 +430,7 @@ function importPayslips(grid, household, report) {
       // figure — it is the thing the app's calculation gets checked against.
       statedNetPence: moneyToPence(cells[col.net]),
       note,
-      moneyLandsMonth: asMonth(cells[col.lands]) || periodMonth,
+      moneyLandsMonth: asMonth(cells[col.lands]) || payslipDerivedLandingMonth(periodMonth),
       forecast,
       taxCode: text(cells[col.taxCode]),
     });

@@ -73,6 +73,10 @@ import {
   payslipDeductionsPence,
   payslipNetReadings,
   payslipRecordLabels,
+  payslipDerivedLandingMonth,
+  payslipHasNonStandardLanding,
+  payslipLandingHelperText,
+  payslipMoneyLandsMonthForSave,
   payslipMonthsForNewSlip,
   previousPayslipForPerson,
   usedPayslipCategories,
@@ -1543,7 +1547,7 @@ function payslipsScreen() {
   return shell({
     title: "Payslips.",
     lede: "Net pay per person, per pay period.",
-    help: "The month on the slip stays the month on the slip. Net pay that lands in a cashflow month is the income on Home. Type the net your payslip prints and the app works out how the slip is written.",
+    help: "Pick the pay period shown on the slip (the month it covers). Money landing in the bank is taken as the following month unless an older slip already saved a different timing.",
     back: "",
     extra: `<label class="inline-label">Tax year
       <select data-action="payslip-year">${taxYearOptionsFor(year).map((item) => `<option value="${item}" ${item === year ? "selected" : ""}>${item}</option>`).join("")}</select>
@@ -1554,6 +1558,10 @@ function payslipsScreen() {
         ${rows.length ? rows.map((slip) => {
           const confirmed = payslipIsConfirmed(slip);
           const labels = payslipRecordLabels(slip);
+          const landsTag = payslipHasNonStandardLanding(slip)
+            ? `lands ${labels.lands} (custom timing)`
+            : `lands ${labels.lands}`;
+          const status = `${confirmed ? "Confirmed" : "Forecast"} · ${landsTag}`;
           return lineRow({
             edit: "edit-payslip",
             id: slip.id,
@@ -1561,12 +1569,12 @@ function payslipsScreen() {
             // Net is the figure the month is actually built on, so it is the
             // one in the amount column; gross moves into the detail line.
             detail: payslipSaysNothing(slip)
-              ? `${confirmed ? "Confirmed" : "Forecast"} · lands ${labels.lands} · nothing to work a net out from — add the net it prints`
+              ? `${status} · nothing to work a net out from — add the net it prints`
               : payslipIsNetOnly(slip)
-                ? `${confirmed ? "Confirmed" : "Forecast"} · lands ${labels.lands} · net only, no detail yet`
+                ? `${status} · net only, no detail yet`
                 : payslipNeedsGross(slip)
-                  ? `${confirmed ? "Confirmed" : "Forecast"} · lands ${labels.lands} · add the gross the payslip shows${payslipNetCheck(slip)?.matches === false ? " · does not match the slip" : ""}`
-                  : `${confirmed ? "Confirmed" : "Forecast"} · lands ${labels.lands} · pay total ${formatMoney(payslipGrossPaidPence(slip))}${payslipNetCheck(slip)?.matches === false ? " · does not match the slip" : ""}`,
+                  ? `${status} · add the gross the payslip shows${payslipNetCheck(slip)?.matches === false ? " · does not match the slip" : ""}`
+                  : `${status} · pay total ${formatMoney(payslipGrossPaidPence(slip))}${payslipNetCheck(slip)?.matches === false ? " · does not match the slip" : ""}`,
             amount: formatMoney(payslipNetAsReadPence(slip)),
           });
         }).join("") : emptyLines("Add a month when you have a slip — or a forecast row you do not treat as fact.", "add-payslip", "Add a payslip")}
@@ -2294,16 +2302,16 @@ function payslipForm() {
   // the money arrives in and the month the household spends it in. The period
   // it covers is read off the person's last slip.
   const previous = previousPayslipForPerson(household(), personId, item.periodMonth || "");
-  const months = item.id
-    ? { moneyLandsMonth: item.moneyLandsMonth || item.periodMonth || viewMonth, periodMonth: item.periodMonth || viewMonth }
-    : payslipMonthsForNewSlip(household(), personId, viewMonth);
+  const periodMonth = item.periodMonth
+    || (item.id ? viewMonth : payslipMonthsForNewSlip(household(), personId, viewMonth).periodMonth);
+  const landsHint = payslipLandingHelperText(periodMonth, item.id ? item : null);
   const available = unusedMasterPayslipCategories(categories, masterPayslipCategories(household()));
   const live = livePayslipFromForm(item, categories);
   return `<form id="payslip-form">${modalHead(item.id ? "Edit payslip" : "Add a payslip")}
     <label>Person<select name="personId" required data-action="payslip-person">${household().people.map((person) => `<option value="${person.id}" ${person.id === personId ? "selected" : ""}>${esc(person.name)}</option>`).join("")}</select></label>
     <label>Tax year<select name="taxYear">${taxYearOptionsFor(item.taxYear).map((year) => `<option value="${year}" ${year === (item.taxYear || currentUkTaxYear()) ? "selected" : ""}>${year}</option>`).join("")}</select></label>
-    <label>Month the money lands<input required type="month" name="moneyLandsMonth" value="${months.moneyLandsMonth}" /></label>
-    <label>Pay period<input required type="month" name="periodMonth" value="${months.periodMonth}" /></label>
+    <label>Pay period<input required type="month" name="periodMonth" value="${periodMonth}" /></label>
+    <p class="helper payslip-lands-hint" data-payslip-lands-hint>${esc(landsHint)}</p>
     ${moneyLabel("Net pay", "statedNet", item.statedNetPence, { optional: false })}
     <p class="helper">The figure the payslip prints. Type just this and the month is right — the rest of the slip can follow whenever.</p>
     ${previous ? `<div class="fill-last">
@@ -4026,7 +4034,7 @@ async function savePayslip(event) {
     netPence: amounts.netPence,
     statedNetPence,
     note: String(data.get("note") || "").trim(),
-    moneyLandsMonth: data.get("moneyLandsMonth") || data.get("periodMonth"),
+    moneyLandsMonth: payslipMoneyLandsMonthForSave(modal.payslip, data.get("periodMonth")),
     forecast: data.get("forecast") === "on",
     taxCode: String(data.get("taxCode") || "").trim(),
   };
@@ -4084,7 +4092,6 @@ function snapshotPayslipForm() {
     personId: data.get("personId"),
     taxYear: data.get("taxYear"),
     periodMonth: data.get("periodMonth"),
-    moneyLandsMonth: data.get("moneyLandsMonth"),
     note: String(data.get("note") || "").trim(),
     taxCode: String(data.get("taxCode") || "").trim(),
     forecast: data.get("forecast") === "on",
@@ -4101,7 +4108,20 @@ function updatePerDiemRate() {
   target.textContent = formatMoney(pence && days ? Math.round(pence / days) : 0);
 }
 
+function updatePayslipLandingHint() {
+  const form = document.querySelector("#payslip-form");
+  const el = form?.querySelector("[data-payslip-lands-hint]");
+  if (!el || !form) return;
+  const period = String(form.elements.periodMonth?.value || "");
+  if (modal?.payslip?.id && payslipHasNonStandardLanding(modal.payslip)) {
+    el.textContent = payslipLandingHelperText(period, modal.payslip);
+    return;
+  }
+  el.textContent = payslipLandingHelperText(period, null);
+}
+
 function updatePayslipNet() {
+  updatePayslipLandingHint();
   const block = document.querySelector("[data-payslip-net-block]");
   if (!block) return;
   const form = document.querySelector("#payslip-form");
