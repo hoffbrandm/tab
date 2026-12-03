@@ -14,6 +14,14 @@ function rule(selector) {
   return match ? match[1] : "";
 }
 
+test("money inputs follow theme field colours in dark mode", () => {
+  assert.match(css, /\.money-input \{[\s\S]*background:\s*var\(--field-bg\)/);
+  assert.match(css, /\.money-input input[\s\S]*color:\s*var\(--ink\)/);
+  assert.match(css, /\.money-input:focus-within[\s\S]*outline:/);
+  assert.match(css, /\.money-input input:focus-visible[\s\S]*outline:\s*none/);
+  assert.match(css, /@media \(prefers-color-scheme: dark\)[\s\S]*\.payslip-line-effect-toggle/);
+});
+
 test("money input prefix is in-flow and never overlaid on the digits", () => {
   const box = rule(".money-input");
   const prefix = rule(".money-input .money-prefix");
@@ -222,12 +230,14 @@ test("money can be drawn in from savings, and the exceptions come with it", () =
   assert.ok(home.indexOf('homeAccordion("fromsavings"') < home.indexOf('homeAccordion("setasides"'));
 });
 
-test("a payslip opens on the month the money lands and can borrow last month's", () => {
-  // The months come from the person's own last slip rather than a fixed rule,
-  // and the lands month leads because that is the month you are adding it in.
+test("a payslip has one pay period and shows derived landing month", () => {
   assert.match(app, /payslipMonthsForNewSlip\(household\(\), personId, viewMonth\)/);
   const form = app.slice(app.indexOf("function payslipForm()"), app.indexOf("function payslipNetBlock"));
-  assert.ok(form.indexOf("Month the money lands") < form.indexOf("Pay period"), "the lands month leads");
+  assert.match(form, /name="periodMonth"/);
+  assert.doesNotMatch(form, /name="moneyLandsMonth"/);
+  assert.match(form, /data-payslip-lands-hint/);
+  assert.match(form, /payslipLandingHelperText/);
+  assert.match(app, /payslipHasNonStandardLanding\(slip\)/);
   // One deliberate tap borrows last month's figures, and says so before it does.
   assert.match(form, /data-action="fill-payslip-from-last"/);
   assert.match(form, /Only empty boxes are filled/);

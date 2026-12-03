@@ -641,12 +641,52 @@ export function payslipLandsMonth(payslip) {
   return payslip?.moneyLandsMonth || payslip?.periodMonth || "";
 }
 
+/** Month after the pay period when pay lands in the bank (end-of-month pay). */
+export function payslipDerivedLandingMonth(periodMonth) {
+  if (!isMonthKey(periodMonth)) return "";
+  return addMonths(periodMonth, 1);
+}
+
+export function payslipHasNonStandardLanding(payslip) {
+  if (!payslip?.periodMonth) return false;
+  const lands = payslipLandsMonth(payslip);
+  if (!lands) return false;
+  const gap = monthsBetween(payslip.periodMonth, lands);
+  return gap !== 1;
+}
+
+/**
+ * Landing month to store on save. Standard slips follow period+1; legacy slips
+ * with a different gap keep the timing already saved (or same-month when never
+ * stored).
+ */
+export function payslipMoneyLandsMonthForSave(existing, periodMonth) {
+  if (!isMonthKey(periodMonth)) throw new Error("Pick the pay period.");
+  if (!existing?.id) return payslipDerivedLandingMonth(periodMonth);
+  if (existing.moneyLandsMonth) {
+    if (monthsBetween(existing.periodMonth, existing.moneyLandsMonth) === 1) {
+      return payslipDerivedLandingMonth(periodMonth);
+    }
+    return existing.moneyLandsMonth;
+  }
+  if (existing.periodMonth) return existing.periodMonth;
+  return payslipDerivedLandingMonth(periodMonth);
+}
+
 export function payslipRecordLabels(payslip) {
   return {
     period: monthLabel(payslip?.periodMonth),
     lands: monthLabel(payslipLandsMonth(payslip)),
     taxYear: String(payslip?.taxYear || ""),
   };
+}
+
+export function payslipLandingHelperText(periodMonth, payslip) {
+  if (payslip?.id && payslipHasNonStandardLanding(payslip)) {
+    return `Money lands in ${monthLabel(payslipLandsMonth(payslip))} (saved timing — not the usual month after)`;
+  }
+  const derived = payslipDerivedLandingMonth(periodMonth);
+  return derived ? `Money lands in ${monthLabel(derived)}` : "";
 }
 
 export function payslipsForCashflowMonth(payslips, month) {
@@ -2337,23 +2377,23 @@ export function previousPayslipForPerson(household, personId, beforeMonth = "") 
     .sort((a, b) => String(b.periodMonth).localeCompare(String(a.periodMonth)))[0] || null;
 }
 
-/**
- * The months a new slip should open on. You add a payslip in the month the
- * money arrives — that is the month you are looking at and the month the
- * household spends it in — and the slip itself is for the period before.
- *
- * How far before is a fact about the person's employer, not a rule, so it is
- * read off their last slip: one is paid a month in arrears, another in the same
- * month. With no history to read, a month back is the common case.
- */
-export function payslipMonthsForNewSlip(household, personId, landsMonth) {
+/** Default pay period when adding a slip (the month named on the payslip). */
+export function defaultPayslipPeriodMonth(household, personId, viewMonth) {
   const last = previousPayslipForPerson(household, personId);
-  const lastLands = last?.moneyLandsMonth || last?.periodMonth;
-  const known = last?.periodMonth && lastLands
-    ? monthsBetween(lastLands, last.periodMonth)
-    : null;
-  const offset = Number.isInteger(known) ? known : -1;
-  return { moneyLandsMonth: landsMonth, periodMonth: addMonths(landsMonth, offset) };
+  if (last?.periodMonth) return addMonths(last.periodMonth, 1);
+  if (isMonthKey(viewMonth)) return addMonths(viewMonth, -1);
+  return monthKey();
+}
+
+/**
+ * Defaults for a new slip: one pay period, with money landing the month after.
+ */
+export function payslipMonthsForNewSlip(household, personId, viewMonth) {
+  const periodMonth = defaultPayslipPeriodMonth(household, personId, viewMonth);
+  return {
+    periodMonth,
+    moneyLandsMonth: payslipDerivedLandingMonth(periodMonth),
+  };
 }
 
 /** Whole months from one month key to another, negative when it goes back. */

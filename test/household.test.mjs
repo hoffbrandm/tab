@@ -8,6 +8,9 @@ import {
   resolvedPayslipReading,
   payslipAsRead,
   payslipMonthsForNewSlip,
+  payslipDerivedLandingMonth,
+  payslipHasNonStandardLanding,
+  payslipMoneyLandsMonthForSave,
   monthsBetween,
   payslipIsNetOnly,
   payslipNeedsGross,
@@ -1647,30 +1650,41 @@ test("a funded cashplan goes on and straight back off, netting to nothing", () =
   assert.equal(DEFAULT_PAYSLIP_CATEGORIES.find((c) => c.label === "Cashplan deducted").kind, "deduction");
 });
 
-test("a new slip opens on the month the money lands, for the period before", () => {
-  // You add a payslip in the month the money arrives — that is the month you
-  // are looking at and the month it gets spent in. How far back the period runs
-  // is a fact about the employer, so it is read off the person's own last slip.
-  assert.equal(monthsBetween("2026-08", "2026-07"), -1);
-  assert.equal(monthsBetween("2026-08", "2026-08"), 0);
-  assert.equal(monthsBetween("2026-12", "2027-02"), 2);
-  assert.equal(monthsBetween("", "2026-08"), null);
+test("payslip landing month is derived as the month after the pay period", () => {
+  assert.equal(payslipDerivedLandingMonth("2026-11"), "2026-12");
+  assert.equal(payslipDerivedLandingMonth("2026-12"), "2027-01");
+  assert.equal(payslipDerivedLandingMonth(""), "");
 
   const people = [{ id: "m", name: "M" }];
   const none = { ...emptyHousehold(), people };
   assert.deepEqual(payslipMonthsForNewSlip(none, "m", "2026-09"), {
-    moneyLandsMonth: "2026-09", periodMonth: "2026-08",
+    periodMonth: "2026-08",
+    moneyLandsMonth: "2026-09",
   });
-  // Paid a month in arrears: September's money is August's slip.
-  const arrears = { ...none, payslips: [{ id: "a", personId: "m", periodMonth: "2026-07", moneyLandsMonth: "2026-08" }] };
-  assert.deepEqual(payslipMonthsForNewSlip(arrears, "m", "2026-09"), {
-    moneyLandsMonth: "2026-09", periodMonth: "2026-08",
+  const followOn = {
+    ...none,
+    payslips: [{ id: "a", personId: "m", periodMonth: "2026-07", moneyLandsMonth: "2026-08" }],
+  };
+  assert.deepEqual(payslipMonthsForNewSlip(followOn, "m", "2026-09"), {
+    periodMonth: "2026-08",
+    moneyLandsMonth: "2026-09",
   });
-  // Paid in the month it covers: both are September.
-  const sameMonth = { ...none, payslips: [{ id: "b", personId: "m", periodMonth: "2026-08", moneyLandsMonth: "2026-08" }] };
-  assert.deepEqual(payslipMonthsForNewSlip(sameMonth, "m", "2026-09"), {
-    moneyLandsMonth: "2026-09", periodMonth: "2026-09",
-  });
+});
+
+test("legacy payslip landing timing is preserved on save", () => {
+  const standard = { id: "s", personId: "m", periodMonth: "2026-07", moneyLandsMonth: "2026-08" };
+  assert.equal(payslipHasNonStandardLanding(standard), false);
+  assert.equal(payslipMoneyLandsMonthForSave(standard, "2026-08"), "2026-09");
+
+  const sameMonth = { id: "s", personId: "m", periodMonth: "2026-08", moneyLandsMonth: "2026-08" };
+  assert.equal(payslipHasNonStandardLanding(sameMonth), true);
+  assert.equal(payslipMoneyLandsMonthForSave(sameMonth, "2026-09"), "2026-08");
+
+  const noLands = { id: "s", personId: "m", periodMonth: "2026-08" };
+  assert.equal(payslipHasNonStandardLanding(noLands), true);
+  assert.equal(payslipMoneyLandsMonthForSave(noLands, "2026-09"), "2026-08");
+
+  assert.equal(payslipMoneyLandsMonthForSave(null, "2026-11"), "2026-12");
 });
 
 test("a slip with only its net typed is still the month's income", () => {
