@@ -143,6 +143,42 @@ test("a repeated deduction id is repaired, not thrown at the whole household", (
   );
 });
 
+test("payslip tax refund survives parseStore round trip", () => {
+  const store = parseStore({
+    version: 1,
+    friends: [],
+    transactions: [],
+    household: {
+      people: [{ id: "p", name: "Sam" }],
+      payslips: [{
+        id: "s1",
+        personId: "p",
+        taxYear: "2026-27",
+        periodMonth: "2026-07",
+        moneyLandsMonth: "2026-07",
+        salaryPence: 400000,
+        grossPence: 410000,
+        statedNetPence: 312000,
+        netPence: 312000,
+        taxPence: 9000,
+        taxRefund: true,
+        niPence: -8000,
+        bonusPence: 0,
+        benefitsPence: 0,
+        salarySacrificePensionPence: 0,
+        reliefAtSourcePensionPence: 0,
+        otherDeductions: [],
+      }],
+    },
+  });
+  const slip = store.household.payslips[0];
+  assert.equal(slip.taxPence, 9000);
+  assert.equal(slip.taxRefund, true);
+  const again = parseStore(JSON.parse(JSON.stringify(store)));
+  assert.equal(again.household.payslips[0].taxPence, 9000);
+  assert.equal(again.household.payslips[0].taxRefund, true);
+});
+
 test("money drawn in from savings is one month's line, like an exception", () => {
   const store = parseStore({
     version: 1, friends: [], transactions: [],

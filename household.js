@@ -405,12 +405,18 @@ export function normalizePayslipSlip(slip) {
 
   next.reliefAtSourcePensionPence = reliefAtSourcePensionPence;
   next.otherDeductions = [...merged.values()];
-  if (taxRefund && Number.isInteger(next.taxPence) && next.taxPence > 0) {
-    // Tax refund on load keeps a positive signed effect on net.
-  } else if (Number.isInteger(next.taxPence) && next.taxPence > 0) {
-    next.taxPence = -next.taxPence;
+  const taxRefundKept = Boolean(taxRefund);
+  if (Number.isInteger(next.taxPence) && next.taxPence > 0) {
+    if (taxRefundKept) {
+      next.taxRefund = true;
+    } else {
+      // Legacy imports stored deduction magnitude as a positive tax figure.
+      next.taxPence = -next.taxPence;
+      delete next.taxRefund;
+    }
+  } else {
+    delete next.taxRefund;
   }
-  delete next.taxRefund;
   if (Number.isInteger(next.niPence) && next.niPence > 0) next.niPence = -next.niPence;
   if (Number.isInteger(next.reliefAtSourcePensionPence) && next.reliefAtSourcePensionPence > 0) {
     next.reliefAtSourcePensionPence = -next.reliefAtSourcePensionPence;
