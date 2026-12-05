@@ -2586,6 +2586,17 @@ textarea {
   gap: 14px;
   align-content: start;
 }
+.inv-scan-review-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px;
+}
+.inv-scan-parse-hint { margin: -6px 0 8px; color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .inv-scan-parse-hint { color: var(--muted); }
+}
+.noir .inv-scan-parse-hint { color: var(--muted); }
 .inv-scan-review-row {
   padding: 12px;
   border: 1px solid var(--line);
