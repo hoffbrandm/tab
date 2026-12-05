@@ -488,6 +488,14 @@ test("the payslip form says what Gross means and checks it against the slip", ()
   assert.ok(form.indexOf('"Net pay", "statedNet"') < form.indexOf("payslip-cats"));
 });
 
+test("inventory where uses separate Room and Box fields", () => {
+  assert.match(app, /name="placeName"/);
+  assert.match(app, /name="containerName"/);
+  assert.match(app, /data-inv-suggest="place"/);
+  assert.match(app, /renderInvSuggestList/);
+  assert.match(css, /\.inv-suggest-list/);
+});
+
 test("photo scan review separates item name, amount, and location", () => {
   const review = app.slice(
     app.indexOf("function inventoryPhotoScanReviewForm"),
@@ -532,6 +540,14 @@ test("a month input is sized to a month, and an accordion looks like one", () =>
   const section = rule(".home-section");
   assert.match(section, /border:\s*1px solid var\(--line\)/);
   assert.match(section, /border-radius/);
+});
+
+test("planned ticks use theme variables for dark mode contrast", () => {
+  assert.match(css, /--tick-box-bg/);
+  assert.match(css, /--tick-box-on-bg/);
+  assert.match(css, /\.tick\.on \.tick-box[\s\S]*var\(--tick-box-on-check-fg\)/);
+  assert.match(app, /focusPendingAmountInput/);
+  assert.match(app, /focusPendingAmountInput\(newId\)/);
 });
 
 test("pending takes a credit, and the monthly form drops the duplicate due rule", () => {

@@ -3,11 +3,17 @@
  * Uses the same rule parsers as understandSearch / understandUpdate.
  */
 
-import { emptyInventory, understandSearch, understandUpdate } from "./inventory.js";
+import { detectStock, emptyInventory, understandSearch, understandUpdate } from "./inventory.js";
 import { finalizeInventoryProposal } from "./inventory-match.js";
-import { findContainer, findPlace, resolveLocationOnProposal } from "./inventory-places.js";
+import {
+  clearResolvedLocationFromProposal,
+  findContainer,
+  findPlace,
+  proposalHadSpokenLocation,
+  resolveLocationOnProposal,
+} from "./inventory-places.js";
 import { normalizeProposalQuantityAndName } from "./inventory-name-cleanup.js";
-import { formatDisplayName, normalise, singular } from "./inventory-text.js";
+import { formatDisplayName, normalise } from "./inventory-text.js";
 
 const DEICTIC = /^(?:here|there|over here|over there|in here|in there|this one|that one|it|them|this|that)\b/i;
 
@@ -96,13 +102,7 @@ export function previewBoxForProposal(inventory, proposal) {
 export function displayItemTitle(proposal) {
   const raw = proposal.name || proposal.itemText || "";
   if (!raw) return "";
-  const trimmed = raw.replace(/\s+/g, " ").trim();
-  const words = trimmed.split(" ");
-  if (words.length) {
-    const last = words[words.length - 1].toLowerCase();
-    words[words.length - 1] = singular(last);
-  }
-  return formatDisplayName(words.join(" "));
+  return formatDisplayName(raw.replace(/\s+/g, " ").trim());
 }
 
 /** Rules-only add preview for the unified box (no save). */
@@ -110,13 +110,29 @@ export function buildRulesAddProposal(text, inventory = emptyInventory(), { last
   const proposal = understandUpdate(text, inventory, { lastItemId });
   finalizeInventoryProposal(proposal, inventory);
   if (!proposal.locationIsHere) resolveLocationOnProposal(inventory, proposal);
+  if ((proposal.pickId === "new" || proposal.forceNew || proposal.isNew)
+    && !proposalHadSpokenLocation(proposal)) {
+    clearResolvedLocationFromProposal(proposal);
+  }
   polishRulesProposal(proposal, text);
   return proposal;
 }
 
 export function polishRulesProposal(proposal, text) {
-  normalizeProposalQuantityAndName(proposal, text);
+  const said = String(text || proposal.said || "");
+  const stock = detectStock(said) || detectStock(proposal.itemText || proposal.name || "");
+  if (stock?.level) proposal.stock = stock.level;
+  if (stock?.count != null) proposal.count = stock.count;
+  normalizeProposalQuantityAndName(proposal, said);
+  if (stock?.level === "plenty" && stock.count == null
+    && /\b(?:quite a few|loads|lots|plenty|a lot)\b/i.test(stock.phrase || said)) {
+    proposal.count = null;
+  }
+  if (stock?.level === "low" && stock.count == null && /\ba couple\b/i.test(stock.phrase || said)) {
+    proposal.count = 2;
+  }
   proposal.name = displayItemTitle(proposal);
+  proposal.stockHeard = proposal.stockHeard || Boolean(stock);
   return proposal;
 }
 

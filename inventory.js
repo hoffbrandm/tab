@@ -104,6 +104,8 @@ export const INVENTORY_FILENAME = "inventory.json";
 export const STOCK_LEVELS = ["plenty", "low", "out"];
 export const STOCK_LABELS = { plenty: "Plenty", low: "Low", out: "Run out" };
 const HISTORY_LIMIT = 8;
+/** Stock phrase may be followed by "of them" / "of those" / etc. — strip the whole tail. */
+const STOCK_PHRASE_OBJECT_TAIL = "(?:\\s+of\\s+(?:them|those|these|'em|it))?";
 const TOMBSTONE_DAYS = 90;
 /** Counts above this stay Plenty with a note; at or below become Low. */
 export const LOW_STOCK_COUNT_THRESHOLD = 5;
@@ -132,6 +134,11 @@ export {
   listContainers,
   listPlaceNames,
   locationFilterOptions,
+  locationNamesFromProposal,
+  proposalHadSpokenLocation,
+  clearResolvedLocationFromProposal,
+  suggestContainersForInput,
+  suggestPlacesForInput,
   moveContainerToPlace,
   parseLegacyLocationParts,
   renameContainerRecord,
@@ -407,7 +414,7 @@ const STOCK_RULES = [
   ["out", /\brunning out of\b/, "out"],
   ["low", new RegExp(`\\b(?:running (?:out|low)|run(?:ning)? short|getting low|nearly (?:run |ran )?(?:out|gone|finished|empty)|almost (?:run |ran )?(?:out|gone|finished|empty)|not (?:got )?(?:many|much|enough|a lot)(?: left)?|only (?:got |have |got about |about )?(?:a couple|a few|a handful|a little|a bit|\\bone\\b|\\btwo\\b|\\bthree\\b|${NUM}|the one)${OF_THEM}(?: left| remaining)?|just (?:a couple|a few|\\bone\\b|\\btwo\\b|${NUM})${OF_THEM} left|(?:a couple|a few|a handful|${NUM})${OF_THEM} (?:left|remaining)|last (?:one|few|couple|pack|packet|box|bottle|roll|bag|tin|tube)|need (?:to (?:buy|get|order) )?(?:more|some more)|need to (?:buy|get|order|restock)|(?:should|must) (?:buy|get|order) (?:more|some)|(?:buy|get|order) more|we'?ve (?:only )?got a couple|we have (?:only )?a couple|there(?:'s| is| are) (?:only )?a couple|low (?:on|stock)|\\blow\\b|few left|hardly any)`), "low"],
   ["out", /\b(?:(?:have |we've |we have |'ve )?(?:run|ran) out|out of (?:stock|them|those|these|it)|we(?:'re| are) out|none left|no more(?: left)?|nothing left|none at all|all gone|(?:all )?used up|used (?:them|it|those|these) (?:all )?up|used (?:all of )?(?:them|it) all|used the last(?:\s+of)?|finished (?:them|it|those|the lot)|(?:is|are|it's|they're) finished|\bfinished\b|(?:is|are|it's|they're) empty|there(?:'s| is| are) none|(?:got|have) none|zero left|none\b|(?:don't|do not|dont) have any|(?:haven't|have not) got any|we(?:'re| are) empty|out of stock)/, "out"],
-  ["plenty", /\b(?:loads|plenty|lots|a lot|tons|heaps|masses|hundreds|half (?:a |the )?(?:box|pack|packet|bag|roll|tin|tub|bottle|tube)|full (?:box|pack|bag|set|tub|tin)|stocked up|restocked|topped up|well stocked|bought (?:more|loads|lots|some|a new|new)|new (?:box|pack|packet|bag|set|roll)|a good (?:amount|number|supply|few)|more than enough|enough|a load|a ton|shed ?loads|loads left|we're fine|we are fine|good for now|all good)\b/, "plenty"],
+  ["plenty", /\b(?:quite a few|quite a lot|loads|plenty|lots|a lot|tons|heaps|masses|hundreds|half (?:a |the )?(?:box|pack|packet|bag|roll|tin|tub|bottle|tube)|full (?:box|pack|bag|set|tub|tin)|stocked up|restocked|topped up|well stocked|bought (?:more|loads|lots|some|a new|new)|new (?:box|pack|packet|bag|set|roll)|a good (?:amount|number|supply|few)|more than enough|enough|a load|a ton|shed ?loads|loads left|we're fine|we are fine|good for now|all good)\b/, "plenty"],
 ];
 
 function refineStockLevel(stock, text) {
@@ -451,6 +458,14 @@ export function detectStock(text) {
   }
   if (/\ba handful(?:\s+of)?\b/.test(t)) {
     return refineStockLevel({ level: "low", phrase: "a handful", index: t.search(/\ba handful/), count: null }, t);
+  }
+  const couple = t.match(/\ba couple(?:\s+of\s+(?:them|those|these|'em|it))?/);
+  if (couple) {
+    return refineStockLevel({ level: "low", phrase: couple[0], index: couple.index, count: 2 }, t);
+  }
+  const dozen = t.match(/\ba dozen(?:\s+of\s+(?:them|those|these|'em|it))?/);
+  if (dozen) {
+    return refineStockLevel({ level: "plenty", phrase: dozen[0], index: dozen.index, count: 12 }, t);
   }
   return null;
 }
@@ -685,11 +700,13 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
       const at = clause.indexOf(local.phrase);
       const before = clause.slice(0, at).replace(/\b(?:we've|we have|we're|we are|we|i've|i have|i'm|i|there's|there is|there are|got|have|are|is|just|really|so|now|also|and|they're|it's)\b/g, "").trim();
       const after = clause.slice(at + local.phrase.length).replace(/^\s*(?:of|on|for|with|some)\s+/, "").trim();
-      if (!before && after) {
+      if (!before && after && !/^(?:them|those|these|'em|it)$/i.test(after)) {
         stockItemText = stockItemText || after;
         return [];
       }
-      const cleared = clause.replace(new RegExp(`${local.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: of)?`), " ").replace(/\s+/g, " ").trim();
+      const cleared = clause
+        .replace(new RegExp(`${local.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${STOCK_PHRASE_OBJECT_TAIL}`, "i"), " ")
+        .replace(/\s+/g, " ").trim();
       return cleared ? [cleared] : [];
     });
   }

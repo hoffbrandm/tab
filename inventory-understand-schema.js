@@ -88,7 +88,8 @@ export function systemPrompt(mode, context) {
   }
   if (mode === "update") {
     return `You parse household inventory updates from dictated English. Output ONLY valid JSON matching this schema (no markdown):\n${UPDATE_SCHEMA}\n`
-      + `Rules: copy item names from the user's words exactly — do not paraphrase or merge quantity phrases into the item name; put counts in count (integer) when stated ("three of them" → count 3). `
+      + `Rules: copy item names from the user's words exactly — strip quantity and stock phrases OUT of item (never in item), including any trailing "of them/of those/of these/of 'em/them": "plug socket screws quite a few of them" → item "plug socket screws", stock plenty, count empty; "a couple" → count 2; "a dozen" → count 12; "running low/few left" → stock low; "none left" → stock out; numeric counts go in count. `
+      + `Do not paraphrase or merge quantity phrases into the item name; put counts in count (integer) when stated ("three of them" → count 3). `
       + `Use exact item names from context only when they mean the same thing (same model/size codes: CR2016≠CR2032, AA≠AAA, M3≠M4, 1.75mm≠2.85mm); `
       + `Set container and place separately when you can: container is the box/drawer/bag; place is the room/area only (array of path segments, outer first). Example: sticky stuff box in the walk-in → container "Sticky stuff box", place ["Walk-in"]. Do not put the room inside container. `
       + `stock plenty|low|out|unchanged; action add for new items, move when location changes, update_stock when only quantity changes, took_out when removed from storage but kept on list, remove when deleted. `
