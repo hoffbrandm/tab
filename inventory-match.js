@@ -105,7 +105,12 @@ export function autocorrectDictation(text, inventory) {
       let top = 0;
       for (const known of vocabList) {
         if (known.length < 4 || word.length < 4) continue;
-        if (singular(word) === singular(known)) { best = known; top = 1; continue; }
+        if (singular(word) === singular(known)) {
+          if (word !== singular(word)) return word;
+          best = known;
+          top = 1;
+          continue;
+        }
         const ratio = 1 - levenshtein(word, known) / Math.max(word.length, known.length);
         if (ratio > top && ratio >= 0.84) { top = ratio; best = known; }
       }
@@ -194,7 +199,7 @@ function candidateRow(item, score) {
  */
 export function finalizeInventoryProposal(proposal, inventory) {
   const items = inventory?.items || [];
-  const typed = formatDisplayName(proposal.itemText || proposal.name || "");
+  const typed = formatDisplayName(proposal.name || proposal.itemText || "");
   proposal.typedName = typed;
   const ranked = rankItemsEnhanced(typed, items).filter((row) => row.score > 0.32).slice(0, 3);
   proposal.candidates = ranked

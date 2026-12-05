@@ -12,6 +12,12 @@ import { buildRulesAddProposal } from "../inventory-intent.js";
 import { syncItemLocationFields } from "../inventory-places.js";
 import { INVENTORY_E2E_SEED } from "./inventory-e2e-seed.mjs";
 import { openLocalWorkbook } from "./sheet-save-e2e-harness.mjs";
+import {
+  assertNoirLooksDark,
+  ensureNoirPresentation,
+  launchBrowserForNoir,
+  noirContextOptions,
+} from "./noir-emulation.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const shotDir = "/opt/cursor/artifacts";
@@ -20,6 +26,7 @@ export const EVIDENCE_SHOTS = [
   "inv-evidence-smart-add-plug-screws-workshop-390-dark.png",
   "inv-evidence-smart-add-plug-screws-workshop-390-noir.png",
   "inv-evidence-box-suggest-ele-390-dark.png",
+  "inv-evidence-box-suggest-ele-picked-390-dark.png",
   "inv-evidence-pick-separate-line-390-dark.png",
   "inv-evidence-edit-temp-location-collapsed-390-dark.png",
   "inv-evidence-edit-temp-location-expanded-390-dark.png",
@@ -60,14 +67,6 @@ async function scrollConfirmBlock(page, confirm, selector) {
   }, selector);
 }
 
-async function applyNoir(page) {
-  await page.evaluate(() => {
-    document.documentElement.classList.add("noir");
-    document.documentElement.style.filter = "invert(1) hue-rotate(180deg)";
-    document.documentElement.style.backgroundColor = "#ffffff";
-    document.body.style.backgroundColor = "#ffffff";
-  });
-}
 
 function invLike() {
   const inv = {
@@ -98,8 +97,10 @@ async function bootInventory(context, port) {
 export async function captureAllInvEvidence({ siteDir = join(root, "_site") } = {}) {
   mkdirSync(shotDir, { recursive: true });
   let webkit;
+  let playwright;
   try {
-    ({ webkit } = await import("playwright"));
+    playwright = await import("playwright");
+    ({ webkit } = playwright);
   } catch {
     throw new Error("playwright not installed");
   }
@@ -126,20 +127,19 @@ export async function captureAllInvEvidence({ siteDir = join(root, "_site") } = 
   assert.equal(pFull.stockPhrase, "quite a few");
   assert.equal(pAa.name, "AA batteries");
 
-  for (const mode of ["dark", "noir"]) {
+  {
     const browser = await webkit.launch();
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
       hasTouch: true,
-      colorScheme: mode === "noir" ? "light" : "dark",
+      colorScheme: "dark",
     });
     await context.addInitScript((seed) => {
       sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
     }, INVENTORY_E2E_SEED);
-
     const page = await bootInventory(context, port);
-    if (mode === "noir") await applyNoir(page);
+    const mode = "dark";
 
     const confirm = page.locator("#inv-quick-confirm-form");
 
@@ -176,6 +176,12 @@ export async function captureAllInvEvidence({ siteDir = join(root, "_site") } = 
       await confirm.locator('.inv-suggest-list[data-inv-suggest-list="container"]:not([hidden])').waitFor({ timeout: 8000 });
       await scrollConfirmBlock(page, confirm, '.inv-suggest-list[data-inv-suggest-list="container"]');
       await viewportShot(page, join(shotDir, "inv-evidence-box-suggest-ele-390-dark.png"));
+
+      await confirm.locator('[data-action="inv-suggest-pick"]').first().tap();
+      assert.equal(await confirm.locator('[name="containerName"]').inputValue(), "Electrical spares box");
+      assert.equal(await confirm.locator('[name="placeName"]').inputValue(), "Workshop");
+      await scrollConfirmBlock(page, confirm, "fieldset.inv-room-box");
+      await viewportShot(page, join(shotDir, "inv-evidence-box-suggest-ele-picked-390-dark.png"));
 
       // 4 Separate line selected
       await page.evaluate(({ prop, text }) => {
@@ -238,8 +244,42 @@ export async function captureAllInvEvidence({ siteDir = join(root, "_site") } = 
     await browser.close();
   }
 
+  const { browser: noirBrowser, engine } = await launchBrowserForNoir(playwright);
+  const noirContext = await noirBrowser.newContext(noirContextOptions());
+  await noirContext.addInitScript((seed) => {
+    sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
+  }, INVENTORY_E2E_SEED);
+  const noirPage = await bootInventory(noirContext, port);
+  await ensureNoirPresentation(noirPage, engine);
+  const nConfirm = noirPage.locator("#inv-quick-confirm-form");
+  await noirPage.evaluate(({ prop, text }) => {
+    window.__tabE2e.openInventoryConfirmFixture(prop, text);
+  }, { prop: JSON.parse(JSON.stringify(pFull)), text: saidFull });
+  await nConfirm.waitFor({ timeout: 15000 });
+  await nConfirm.evaluate((form) => {
+    form.querySelector("fieldset.inv-stock-field")?.scrollIntoView({ block: "center", behavior: "instant" });
+  });
+  await ensureNoirPresentation(noirPage, engine);
+  await assertNoirLooksDark(noirPage);
+  await noirPage.screenshot({
+    path: join(shotDir, "inv-evidence-smart-add-plug-screws-workshop-390-noir.png"),
+    fullPage: false,
+  });
+  await noirPage.evaluate(({ prop, text }) => {
+    window.__tabE2e.openInventoryConfirmFixture(prop, text);
+  }, { prop: JSON.parse(JSON.stringify(pFull)), text: saidFull });
+  await nConfirm.waitFor({ timeout: 15000 });
+  await scrollConfirmBlock(noirPage, nConfirm, "fieldset.inv-stock-field");
+  await ensureNoirPresentation(noirPage, engine);
+  await assertNoirLooksDark(noirPage);
+  await noirPage.screenshot({
+    path: join(shotDir, "inv-evidence-how-many-left-segmented-390-noir.png"),
+    fullPage: false,
+  });
+  await noirBrowser.close();
+
   server.close();
-  assert.equal(EVIDENCE_SHOTS.length, 10);
+  assert.equal(EVIDENCE_SHOTS.length, 11);
   for (const name of EVIDENCE_SHOTS) {
     const p = join(shotDir, name);
     readFileSync(p);
@@ -249,7 +289,7 @@ export async function captureAllInvEvidence({ siteDir = join(root, "_site") } = 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
   captureAllInvEvidence().then(
-    () => console.log("Wrote 10 inventory PR evidence shots to", shotDir),
+    () => console.log("Wrote", EVIDENCE_SHOTS.length, "inventory PR evidence shots to", shotDir),
     (err) => {
       console.error(err);
       process.exit(1);

@@ -78,6 +78,8 @@
     --check-accent: #72cbb3;
     --swipe-delete-bg: #c24e42;
     --swipe-delete-fg: #fff;
+    --inv-said-bg: #2e3331;
+    --inv-said-fg: #e8ebe8;
   }
   .secondary {
     background: #3a403d;
@@ -88,9 +90,8 @@
     background: #1e3a32;
     color: #b8e0d4;
   }
-  .inv-said {
-    background: #2e3331;
-    color: var(--ink);
+  .inv-said .text-button {
+    color: #8fd9c4;
   }
   .inv-chip {
     background: var(--field-bg);
@@ -2236,8 +2237,8 @@ textarea {
   margin: -4px 0 0;
   padding: 8px 10px;
   border-radius: 10px;
-  background: #ecebe6;
-  color: #3e4843;
+  background: var(--inv-said-bg, #ecebe6);
+  color: var(--inv-said-fg, #3e4843);
   font-size: 0.82rem;
   line-height: 1.35;
 }
@@ -2250,7 +2251,11 @@ textarea {
   color: var(--muted);
   margin-bottom: 2px;
 }
-.inv-said .text-button { padding: 0 0 0 4px; font-size: 0.8rem; }
+.inv-said .text-button {
+  padding: 0 0 0 4px;
+  font-size: 0.8rem;
+  color: var(--green);
+}
 .inv-count-label { display: block; margin-top: 10px; font-size: 0.92rem; }
 .inv-count-label .inv-count { margin-top: 6px; width: 100%; max-width: 8rem; }
 .inv-manual-loc label { display: block; margin-top: 10px; }
@@ -2941,3 +2946,64 @@ button.inv-item-row.line-main .line-amount {
   transition: width 0.2s ease;
 }
 .dock-item { overflow-wrap: anywhere; }
+
+/* System “force dark website” (Noir) on a light-scheme page — screenshot / QA helper class. */
+@media (prefers-color-scheme: light) {
+  html.matthew-noir-root {
+    color-scheme: dark;
+    --ink: #f5f5f2;
+    --muted: #b0b3ad;
+    --canvas: #121413;
+    --card: #242826;
+    --line: #3d4441;
+    --green-soft: #1e3a32;
+    --red: #ffc4bb;
+    --red-soft: #3a2826;
+    --shadow: 0 16px 45px rgba(0, 0, 0, 0.45);
+    --surface-raised: #2e3331;
+    --emphasis-bg: #d2d8d5;
+    --emphasis-fg: #121413;
+    --segment-track: #2e3331;
+    --segment-track-fg: #b8bcb7;
+    --dock-bg: #161817;
+    --dock-active-bg: #3d4542;
+    --dock-active-fg: #f5f5f2;
+    --field-bg: #2e3331;
+    --field-border: #4a524e;
+    --field-placeholder: #9aa39c;
+    --focus-ring: #72cbb3;
+    --green: #72cbb3;
+    --inv-pick-on-bg: #1a3329;
+    --inv-pick-on-fg: #e2f3ec;
+    --inv-pick-on-meta: #a8c9be;
+    --segment-selected-bg: #d2d8d5;
+    --segment-selected-fg: #121413;
+    --tick-box-bg: #2a2f2d;
+    --tick-box-border: #8aa399;
+    --tick-box-check-fg: transparent;
+    --tick-box-on-bg: #5cb89e;
+    --tick-box-on-border: #72cbb3;
+    --tick-box-on-check-fg: #0a1210;
+    --check-accent: #72cbb3;
+    --swipe-delete-bg: #c24e42;
+    --swipe-delete-fg: #fff;
+    --inv-said-bg: #2e3331;
+    --inv-said-fg: #e8ebe8;
+  }
+  html.matthew-noir-root,
+  html.matthew-noir-root body {
+    background: var(--canvas);
+    color: var(--ink);
+  }
+  html.matthew-noir-root .inv-said .text-button {
+    color: #8fd9c4;
+  }
+  html.matthew-noir-root .segmented span {
+    background: var(--segment-track);
+    color: var(--segment-track-fg);
+  }
+  html.matthew-noir-root .segmented input:checked + span {
+    background: var(--segment-selected-bg);
+    color: var(--segment-selected-fg);
+  }
+}

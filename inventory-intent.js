@@ -13,7 +13,7 @@ import {
   resolveLocationOnProposal,
 } from "./inventory-places.js";
 import { normalizeProposalQuantityAndName } from "./inventory-name-cleanup.js";
-import { formatDisplayName, normalise, singular } from "./inventory-text.js";
+import { formatDisplayName, normalise } from "./inventory-text.js";
 
 const DEICTIC = /^(?:here|there|over here|over there|in here|in there|this one|that one|it|them|this|that)\b/i;
 
@@ -102,12 +102,7 @@ export function previewBoxForProposal(inventory, proposal) {
 export function displayItemTitle(proposal) {
   const raw = proposal.name || proposal.itemText || "";
   if (!raw) return "";
-  const trimmed = raw.replace(/\s+/g, " ").trim();
-  const words = trimmed.split(" ");
-  if (words.length === 1) {
-    words[0] = singular(words[0].toLowerCase());
-  }
-  return formatDisplayName(words.join(" "));
+  return formatDisplayName(raw.replace(/\s+/g, " ").trim());
 }
 
 /** Rules-only add preview for the unified box (no save). */

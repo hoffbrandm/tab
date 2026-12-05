@@ -37,6 +37,16 @@ test("entityMatchesQuery matches word prefixes case-insensitively", () => {
 test("suggestContainersForInput finds Electrical spares box for Ele", () => {
   const rows = suggestContainersForInput(inv, "Ele", {}, 6);
   assert.equal(rows[0].name, "Electrical spares box");
+  assert.equal(rows[0].placeName, "Workshop");
+});
+
+test("suggest label shows box and room but pick uses separate field values", () => {
+  const rows = suggestContainersForInput(inv, "Ele", {}, 6);
+  const row = rows[0];
+  const uiLabel = `${row.name} · ${row.placeName}`;
+  assert.equal(uiLabel, "Electrical spares box · Workshop");
+  assert.ok(!row.name.includes("·"));
+  assert.equal(row.placeName, "Workshop");
 });
 
 test("locationNamesFromProposal splits legacy box and room", () => {
