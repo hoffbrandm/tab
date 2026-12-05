@@ -119,9 +119,64 @@ test("photo scan UI (mocked vision) light and dark", async () => {
       });
       const existingMode = await page.locator('input[name="scanMode_scan-0"][value="existing"]').count();
       assert.ok(existingMode > 0, "existing item offers add-to-existing");
+      assert.ok(await page.locator('input[name="scanLocation_scan-0"]').isVisible());
+      assert.ok(await page.locator('input[name="scanAmount_scan-0"]').isVisible());
+      await page.fill('input[name="scanName_scan-1"]', "Demo fuse, garage");
+      await page.dispatchEvent('input[name="scanName_scan-1"]', "input");
+      const hint = page.locator('[data-scan-parse-hint="scan-1"]');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-scan-parse-hint="scan-1"]');
+        return el && !el.hidden && el.textContent.includes("location");
+      }, { timeout: 3000 });
     } finally {
       await browser.close();
     }
+  }
+
+  const { browser, page } = await webkit.launch().then(async (b) => {
+    const ctx = await b.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      colorScheme: "dark",
+    });
+    await ctx.addInitScript((seed) => {
+      sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
+      localStorage.setItem("tab.inventory.ai.v1", JSON.stringify({
+        provider: "gemini",
+        apiKey: "test-key",
+        smartUnderstanding: true,
+        photoScan: true,
+        geminiModel: "gemini-2.0-flash",
+      }));
+    }, SEED);
+    const p = await ctx.newPage();
+    return { browser: b, page: p };
+  });
+  try {
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+    const local = page.getByRole("button", { name: /local workbook/i });
+    if (await local.isVisible().catch(() => false)) await local.click();
+    await page.evaluate(({ items, thumb }) => {
+      window.__tabE2e.openPhotoScanReviewFixture(items, thumb);
+    }, { items: MOCK_SCAN.items, thumb: `data:image/jpeg;base64,${DEMO_JPEG_B64}` });
+    await page.waitForSelector("#inv-photo-scan-review-form");
+    await page.evaluate(() => {
+      document.documentElement.style.filter = "invert(1) hue-rotate(180deg)";
+    });
+    await page.waitForTimeout(200);
+    await page.screenshot({
+      path: join(shotDir, "inventory-photo-scan-review-390-noir.png"),
+      fullPage: false,
+    });
+    const loc = page.locator('input[name="scanLocation_scan-0"]');
+    const colors = await loc.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { fg: cs.color, bg: cs.backgroundColor };
+    });
+    assert.ok(colors.fg && colors.bg, "location field readable in noir");
+  } finally {
+    await browser.close();
   }
 
   server.close();

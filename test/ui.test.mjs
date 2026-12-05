@@ -488,6 +488,18 @@ test("the payslip form says what Gross means and checks it against the slip", ()
   assert.ok(form.indexOf('"Net pay", "statedNet"') < form.indexOf("payslip-cats"));
 });
 
+test("photo scan review separates item name, amount, and location", () => {
+  const review = app.slice(
+    app.indexOf("function inventoryPhotoScanReviewForm"),
+    app.indexOf("function inventoryRowPhotoViewForm"),
+  );
+  assert.match(review, /name="scanAmount_/);
+  assert.match(review, /name="scanLocation_/);
+  assert.match(review, /data-scan-name/);
+  assert.match(app, /parseScanCorrectionInName/);
+  assert.match(css, /\.inv-scan-parse-hint/);
+});
+
 test("payslip sign flip keeps modal state and survives save reload", () => {
   const signFn = app.slice(
     app.indexOf("function payslipCategorySignFlippedFromForm"),

@@ -211,7 +211,9 @@ import { scanInventoryPhoto } from "./inventory-photo-scan-ai.js";
 import {
   applyScanRowsToInventory,
   buildScanReviewRows,
+  parseScanCorrectionInName,
   rowsFromFormData,
+  scanNameParseHint,
   validatePhotoScanPayload,
 } from "./inventory-photo-scan.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
@@ -3352,6 +3354,7 @@ document.addEventListener("input", (event) => {
   }
   if (event.target.closest("#transaction-form")) updateLiveSplit();
   if (event.target.closest("#payslip-form")) updatePayslipNet();
+  if (event.target.dataset?.scanName) updateScanNameParseHint(event.target);
   if (event.target.closest("#per-diem-form")) updatePerDiemRate();
   const field = event.target.dataset.action;
   if (field === "pending-amount" || field === "pending-note") updatePendingField(event.target);
@@ -4906,39 +4909,56 @@ function inventoryPhotoScanBusyForm() {
 function inventoryPhotoScanReviewForm() {
   const rows = modal.rows || [];
   const src = modal.previewSrc || "";
+  const places = knownLocations(inventory);
   const rowMarkup = rows.map((row) => {
     const conf = row.confidence != null ? `Model confidence ${Math.round(row.confidence * 100)}%` : "";
+    const locValue = row.locationGuess || "";
     const matchHint = row.existingId
-      ? `<p class="helper inv-scan-match">Matches <strong>${esc(row.existingName)}</strong> in your list</p>`
+      ? (row.fuzzyOnly || row.mode === "new"
+        ? `<p class="helper inv-scan-match">Looks like <strong>${esc(row.existingName)}</strong> — fix the name above or add to that item below.</p>`
+        : `<p class="helper inv-scan-match">Same name as <strong>${esc(row.existingName)}</strong> in your list.</p>`)
       : "";
     const modeField = row.existingId
       ? `<fieldset class="inv-scan-mode">
-          <legend>Add how?</legend>
-          <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="existing" ${row.mode === "existing" ? "checked" : ""} />
-          <span>Add to existing (+count)</span></label>
+          <legend>In your list?</legend>
           <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="new" ${row.mode === "new" ? "checked" : ""} />
           <span>Save as new item</span></label>
+          <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="existing" ${row.mode === "existing" ? "checked" : ""} />
+          <span>Add to ${esc(row.existingName)} (+count)</span></label>
         </fieldset>`
       : `<input type="hidden" name="scanMode_${esc(row.key)}" value="new" />`;
-    return `<article class="inv-scan-review-row">
+    return `<article class="inv-scan-review-row" data-scan-row="${esc(row.key)}">
       <label class="check-row inv-scan-include"><input type="checkbox" name="scanInclude_${esc(row.key)}" ${row.include ? "checked" : ""} />
       <span>Include</span></label>
-      <label>Name<input name="scanName_${esc(row.key)}" value="${esc(row.name)}" maxlength="80" autocomplete="off" /></label>
-      <span class="inv-count-label">Count (estimate)
+      <label>Item name <span class="optional">type or model only</span>
+        <input name="scanName_${esc(row.key)}" data-scan-name="${esc(row.key)}" value="${esc(row.name)}" maxlength="80" autocomplete="off" autocapitalize="words" enterkeyhint="next" />
+      </label>
+      <p class="helper inv-scan-parse-hint" data-scan-parse-hint="${esc(row.key)}" hidden></p>
+      <label>How many <span class="optional">estimate</span>
         <span class="inv-scan-count">
           <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${esc(row.key)}" data-extra="-1" aria-label="Fewer">−</button>
           <input type="number" class="inv-scan-count-input" name="scanCount_${esc(row.key)}" min="1" max="9999" value="${esc(String(row.count))}" inputmode="numeric" />
           <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${esc(row.key)}" data-extra="1" aria-label="More">+</button>
         </span>
-      </span>
+      </label>
+      <label>Size or amount <span class="optional">optional, with unit</span>
+        <input name="scanAmount_${esc(row.key)}" value="${esc(row.amountText || "")}" maxlength="80" placeholder="e.g. 2 L" autocomplete="off" enterkeyhint="next" />
+      </label>
+      <label>Location <span class="optional">optional</span>
+        <input name="scanLocation_${esc(row.key)}" value="${esc(locValue)}" maxlength="120" placeholder="e.g. Garage · toolkit box" list="inv-scan-places" autocomplete="off" enterkeyhint="done" />
+      </label>
+      <label>Note <span class="optional">optional</span>
+        <input name="scanNote_${esc(row.key)}" value="${esc(row.note || "")}" maxlength="200" placeholder="e.g. spare pack" autocomplete="off" />
+      </label>
       ${conf ? `<p class="helper">${esc(conf)}</p>` : ""}
       ${matchHint}
       ${modeField}
     </article>`;
   }).join("");
   return `<form id="inv-photo-scan-review-form" class="inv-scan-review-sheet" data-sheet-enhanced="1">${modalHead("Check scan results")}
+    <datalist id="inv-scan-places">${places.map((place) => `<option value="${esc(place)}"></option>`).join("")}</datalist>
     <header class="sheet-header">
-      <p class="helper">Counts are estimates — check each row. The photo is not saved to your gist.</p>
+      <p class="helper">Check each row: item name, how many, size, and where. Counts are estimates. The photo is not saved to your gist.</p>
       ${src ? `<img class="inv-scan-thumb" src="${src}" alt="" width="120" height="120" />` : ""}
     </header>
     <div class="sheet-scroll inv-scan-review-list">${rowMarkup || "<p class=\"helper\">Nothing recognised.</p>"}</div>
@@ -6270,6 +6290,32 @@ function undoInventory() {
   showToast("Undone");
 }
 
+function updateScanNameParseHint(input) {
+  if (!input?.dataset?.scanName || modal?.kind !== "inv-photo-scan-review") return;
+  const key = input.dataset.scanName;
+  const row = (modal.rows || []).find((item) => item.key === key);
+  const locInput = document.querySelector(`input[name="scanLocation_${key}"]`);
+  const amtInput = document.querySelector(`input[name="scanAmount_${key}"]`);
+  const countInput = document.querySelector(`input[name="scanCount_${key}"]`);
+  const parsed = parseScanCorrectionInName(input.value, {
+    location: locInput?.value || row?.locationGuess || "",
+    amount: amtInput?.value || "",
+    count: Number(countInput?.value) || row?.count || 1,
+  });
+  const hint = scanNameParseHint(parsed.hints);
+  const el = document.querySelector(`[data-scan-parse-hint="${key}"]`);
+  if (!el) return;
+  if (hint) {
+    el.textContent = hint;
+    el.hidden = false;
+    if (!locInput?.value && parsed.location && locInput) locInput.value = parsed.location;
+    if (!amtInput?.value && parsed.amount && amtInput) amtInput.value = parsed.amount;
+  } else {
+    el.textContent = "";
+    el.hidden = true;
+  }
+}
+
 async function startPhotoScanFromFile(file) {
   if (!file || !inventoryReady()) return;
   const settings = readAiSettings(localStorage);
@@ -6315,7 +6361,7 @@ function savePhotoScanReview(event) {
   event.preventDefault();
   if (modal?.kind !== "inv-photo-scan-review") return;
   const data = new FormData(event.target);
-  const rows = rowsFromFormData(data, modal.rows).filter((row) => row.include);
+  const rows = rowsFromFormData(data, modal.rows, inventory).filter((row) => row.include);
   if (!rows.length) return showFormError("Include at least one item.", event.target);
   let touched = [];
   const ok = changeInventory(() => {
