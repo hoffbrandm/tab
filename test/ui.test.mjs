@@ -488,6 +488,22 @@ test("the payslip form says what Gross means and checks it against the slip", ()
   assert.ok(form.indexOf('"Net pay", "statedNet"') < form.indexOf("payslip-cats"));
 });
 
+test("payslip sign flip keeps modal state and survives save reload", () => {
+  const signFn = app.slice(
+    app.indexOf("function payslipCategorySignFlippedFromForm"),
+    app.indexOf("function snapshotPayslipSignFlips"),
+  );
+  assert.match(signFn, /modal\?\.payslipSignFlips && Object\.prototype\.hasOwnProperty\.call\(modal\.payslipSignFlips/);
+  const flipClick = app.slice(
+    app.indexOf('if (action === "payslip-flip-sign")'),
+    app.indexOf('if (action === "remove-payslip-category")'),
+  );
+  assert.doesNotMatch(flipClick, /snapshotPayslipSignFlips\(\)/);
+  assert.match(app, /modal\.payslipSignFlips == null/);
+  assert.match(app, /payslipCategorySignIsFlipped\(category, effect\)/);
+  assert.match(app, /if \(amounts\.taxPence > 0\) payload\.taxRefund = true/);
+});
+
 test("the payslips list shows the live net, never a stale cached one", () => {
   assert.doesNotMatch(app, /formatMoney\(slip\.netPence\)/);
   // And read the way the payslip's own net says to read it, not from flags

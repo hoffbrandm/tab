@@ -774,7 +774,13 @@ function parsePayslip(slip, personIds) {
     grossBeforeSacrifice: Boolean(slip.grossBeforeSacrifice),
     grossExcludesBonus: Boolean(slip.grossExcludesBonus),
     otherDeductions,
-    taxPence: payslipTaxPence(slip.taxPence, "Payslip tax"),
+    ...(() => {
+      const taxPence = payslipTaxPence(slip.taxPence, "Payslip tax");
+      return {
+        taxPence,
+        ...(Boolean(slip.taxRefund) && taxPence > 0 ? { taxRefund: true } : {}),
+      };
+    })(),
     niPence: payslipSignedMoneyPence(slip.niPence, "Payslip NI"),
     // netPence is derived and cached; statedNetPence is what the slip itself says.
     netPence: moneyPence(slip.netPence, "Payslip net"),

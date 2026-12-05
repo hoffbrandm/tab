@@ -1807,6 +1807,42 @@ test("pay lines with blank gross, options off, and tax refund match stated net",
   assert.equal(payslipNetPence(fromFlip), 184857);
 });
 
+test("payslip tax refund keeps its sign through repeated normalize", () => {
+  const slip = normalizePayslipSlip({
+    grossPence: 410000,
+    statedNetPence: 312000,
+    niPence: -8000,
+    taxPence: 9000,
+    taxRefund: true,
+  });
+  assert.equal(slip.taxPence, 9000);
+  assert.equal(slip.taxRefund, true);
+  assert.equal(payslipTaxNetEffect(slip), 9000);
+  const again = normalizePayslipSlip(slip);
+  assert.equal(again.taxPence, 9000);
+  assert.equal(again.taxRefund, true);
+});
+
+test("legacy positive tax without taxRefund is stored as a deduction", () => {
+  const slip = normalizePayslipSlip({ taxPence: 9000 });
+  assert.equal(slip.taxPence, -9000);
+  assert.equal(slip.taxRefund, undefined);
+});
+
+test("NI and pension sign flip and normalize match signed storage", () => {
+  const niCat = { id: "ni", kind: "ni", label: "NI" };
+  assert.equal(payslipParseCategoryLineAmount("88.50", niCat), -8850);
+  assert.equal(payslipParseCategoryLineAmount("88.50", niCat, { signFlipped: true }), 8850);
+  const penCat = { id: "pen", kind: "pension", label: "Pension" };
+  assert.equal(payslipParseCategoryLineAmount("42.00", penCat, { signFlipped: true }), 4200);
+  const normalized = normalizePayslipSlip({
+    niPence: 8850,
+    reliefAtSourcePensionPence: 4200,
+  });
+  assert.equal(normalized.niPence, -8850);
+  assert.equal(normalized.reliefAtSourcePensionPence, -4200);
+});
+
 function applySignedFixtureTaxFlip(otherDeductions) {
   const taxCat = { id: "tax", kind: "tax", label: "Tax" };
   const taxPence = payslipParseCategoryLineAmount("467.13", taxCat, { signFlipped: true });

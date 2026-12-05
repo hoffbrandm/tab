@@ -2405,11 +2405,21 @@ function payslipFormCategories(slip, personId) {
     const master = masterPayslipCategories(household());
     const used = master.filter((category) => (payslipAmountForCategory(slip, category) || 0) !== 0);
     modal.slipCategories = keepPayslipFormRows(used);
-    return modal.slipCategories;
+  } else {
+    modal.slipCategories = keepPayslipFormRows(
+      defaultCategoriesForNewPayslip(household(), personId || household().people[0]?.id),
+    );
   }
-  modal.slipCategories = keepPayslipFormRows(
-    defaultCategoriesForNewPayslip(household(), personId || household().people[0]?.id),
-  );
+  if (modal.payslipSignFlips == null) {
+    const flips = {};
+    for (const category of modal.slipCategories || []) {
+      if (!payslipCategorySupportsSignFlip(category)) continue;
+      const stored = payslipAmountForCategory(slip, category);
+      const effect = payslipCategorySignedEffectPence(category, stored);
+      if (payslipCategorySignIsFlipped(category, effect)) flips[category.id] = true;
+    }
+    modal.payslipSignFlips = flips;
+  }
   return modal.slipCategories;
 }
 
@@ -2664,7 +2674,7 @@ function openItem(kind, list, id) {
   modal = { kind, item: id ? findIn(list, id) : (kind === "weekly-extra" ? { month: viewMonth } : {}) };
   if (kind === "payslip") {
     const payslip = id ? findIn("payslips", id) : {};
-    modal = { kind, payslip, slipCategories: undefined };
+    modal = { kind, payslip, slipCategories: undefined, payslipSignFlips: undefined };
   }
   if (kind === "person") modal = { kind, person: id ? personById(id) : {} };
   if (kind === "payslip-category") {
@@ -3023,8 +3033,15 @@ document.addEventListener("click", async (event) => {
     event.stopPropagation();
     const catId = target.dataset.id || target.closest("[data-id]")?.dataset.id;
     if (!catId) return;
-    snapshotPayslipSignFlips();
-    const on = Boolean(modal?.payslipSignFlips?.[catId]);
+    const category = modal?.slipCategories?.find((row) => row.id === catId);
+    const form = document.querySelector("#payslip-form");
+    const raw = form?.querySelector(`[data-cat-amount="${catId}"]`)?.value;
+    let effect = 0;
+    if (category && raw != null) {
+      const parsed = payslipParseCategoryLineAmount(raw, category, { signFlipped: false });
+      effect = parsed === null ? 0 : payslipCategorySignedEffectPence(category, parsed);
+    }
+    const on = payslipSignFlipIsOn(catId, category, effect);
     modal.payslipSignFlips = { ...(modal.payslipSignFlips || {}), [catId]: !on };
     updatePayslipCategoryEffects();
     updatePayslipNet();
@@ -4043,11 +4060,17 @@ async function savePayslip(event) {
     forecast: data.get("forecast") === "on",
     taxCode: String(data.get("taxCode") || "").trim(),
   };
+  if (amounts.taxPence > 0) payload.taxRefund = true;
+  else delete payload.taxRefund;
   const editing = Boolean(modal.payslip?.id);
   const existingId = modal.payslip?.id;
   setBusy(event.target, true);
   const saved = await withStoreUpdate(() => {
-    if (editing) Object.assign(household().payslips.find((item) => item.id === existingId), payload);
+    if (editing) {
+      const row = household().payslips.find((item) => item.id === existingId);
+      Object.assign(row, payload);
+      if (amounts.taxPence <= 0) delete row.taxRefund;
+    }
     else household().payslips.push({ id: uid(), ...payload });
     rememberPayslipCategories(household(), modal.slipCategories || []);
   });
@@ -4146,9 +4169,12 @@ function payslipCategorySignFlippedFromForm(category, form = document.querySelec
   if (!payslipCategorySupportsSignFlip(category)) return false;
   const explicit = payslipLineHasExplicitSign(form?.querySelector(`[data-cat-amount="${category.id}"]`)?.value);
   if (explicit) return false;
+  if (modal?.payslipSignFlips && Object.prototype.hasOwnProperty.call(modal.payslipSignFlips, category.id)) {
+    return Boolean(modal.payslipSignFlips[category.id]);
+  }
   const button = form?.querySelector(`[data-action="payslip-flip-sign"][data-id="${category.id}"]`);
   if (button) return button.getAttribute("aria-pressed") === "true";
-  return Boolean(modal?.payslipSignFlips?.[category.id]);
+  return false;
 }
 
 function snapshotPayslipSignFlips(form = document.querySelector("#payslip-form")) {
@@ -4156,6 +4182,7 @@ function snapshotPayslipSignFlips(form = document.querySelector("#payslip-form")
   const flips = { ...(modal.payslipSignFlips || {}) };
   for (const category of modal?.slipCategories || []) {
     if (!payslipCategorySupportsSignFlip(category)) continue;
+    if (Object.prototype.hasOwnProperty.call(flips, category.id)) continue;
     const button = form.querySelector(`[data-action="payslip-flip-sign"][data-id="${category.id}"]`);
     if (button) flips[category.id] = button.getAttribute("aria-pressed") === "true";
   }
