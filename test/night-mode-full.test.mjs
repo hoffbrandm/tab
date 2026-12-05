@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { auditPageContrast, auditModalContrast } from "./theme-contrast-lib.mjs";
 import { openLocalWorkbook, goToHashScreen } from "./sheet-save-e2e-harness.mjs";
+import { INVENTORY_E2E_SEED } from "./inventory-e2e-seed.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const shotDir = "/opt/cursor/artifacts/night-contact-sheet-390";
@@ -35,6 +36,9 @@ function startStaticServer(dir) {
 
 async function boot(page, port) {
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+  await page.evaluate((seed) => {
+    sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
+  }, INVENTORY_E2E_SEED);
   await openLocalWorkbook(page, port);
   await page.waitForFunction(() => typeof window.__tabE2e?.patchLocalHousehold === "function");
   await page.evaluate(() => {
@@ -106,6 +110,9 @@ test("night mode: full app contrast (dark + Noir) and 390 contact sheet", async 
       hasTouch: true,
       colorScheme: noir ? "light" : "dark",
     });
+    await context.addInitScript((seed) => {
+      sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
+    }, INVENTORY_E2E_SEED);
     const page = await context.newPage();
     try {
       await boot(page, port);
