@@ -2771,6 +2771,9 @@ function openLocalWorkbook() {
     async runPhotoScanFromFile(file) {
       await startPhotoScanFromFile(file);
     },
+    openInventoryItemEdit(itemId) {
+      openInventoryItem(itemId || null, "");
+    },
     openInventoryConfirmFixture(proposal, said = "") {
       inventoryInlineUpdate = {
         phase: "confirm",

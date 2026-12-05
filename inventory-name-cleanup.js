@@ -7,6 +7,9 @@ import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
 const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, dozen: 12 };
 const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|dozen)";
 
+/** Left behind when a stock phrase is stripped without its object pronoun. */
+const ORPHAN_OBJECT_PRONOUN = /\s+(?:of\s+)?(?:them|those|these|'em|it)\s*$/gi;
+
 const TRAILING_STOCK_TAIL = [
   /\bquite a few(?:\s+of\s+(?:them|those|these|'em|it))?\b/gi,
   /\b(?:loads|lots|a load|a lot) of(?:\s+(?:them|those|these|'em|it))?\b/gi,
@@ -35,6 +38,7 @@ export function stripQuantityPhrasesFromName(name) {
   let text = String(name || "").replace(/\s+/g, " ").trim();
   for (const re of STRIP_FROM_NAME) text = text.replace(re, " ").replace(/\s+/g, " ").trim();
   for (const re of TRAILING_STOCK_TAIL) text = text.replace(re, " ").replace(/\s+/g, " ").trim();
+  text = text.replace(ORPHAN_OBJECT_PRONOUN, " ").replace(/\s+/g, " ").trim();
   const cleaned = formatDisplayName(text);
   return cleaned || formatDisplayName(name);
 }

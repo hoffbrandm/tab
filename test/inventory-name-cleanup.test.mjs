@@ -109,9 +109,38 @@ test("buildRulesAddProposal: plug socket screws quite a few", () => {
   });
   syncItemLocationFields(inv);
   const p = buildRulesAddProposal("plug socket screws quite a few of them", inv);
-  assert.match(p.name, /plug socket screw/i);
+  assert.equal(p.name, "Plug socket screws");
   assert.equal(p.stock, "plenty");
   assert.equal(p.count, null);
+  assert.equal(p.placeId, null);
+  assert.equal(p.containerId, null);
+});
+
+test("buildRulesAddProposal: screws in box in workshop with quite a few", () => {
+  const inv = inventoryFixtureElectrical();
+  inv.places.push({ id: "p-work", name: "Workshop", createdAt: at, updatedAt: at });
+  inv.containers.push({
+    id: "c-spares",
+    name: "Electrical spares box",
+    placeId: "p-work",
+    needsPlace: false,
+    createdAt: at,
+    updatedAt: at,
+  });
+  syncItemLocationFields(inv);
+  const said = "plug socket screws in the electrical spares box in the workshop, quite a few";
+  const p = buildRulesAddProposal(said, inv);
+  assert.equal(p.name, "Plug socket screws");
+  assert.equal(p.stock, "plenty");
+  assert.equal(p.count, null);
+  assert.equal(p.placeId, "p-work");
+  assert.equal(p.containerId, "c-spares");
+});
+
+test("strip trailing object pronouns in varied order", () => {
+  assert.equal(stripQuantityPhrasesFromName("Hooks them"), "Hooks");
+  assert.equal(stripQuantityPhrasesFromName("Hooks of them"), "Hooks");
+  assert.equal(stripQuantityPhrasesFromName("Hooks of 'em"), "Hooks");
 });
 
 test("applyUpdate persists count on new item", () => {

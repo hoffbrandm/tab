@@ -104,6 +104,8 @@ export const INVENTORY_FILENAME = "inventory.json";
 export const STOCK_LEVELS = ["plenty", "low", "out"];
 export const STOCK_LABELS = { plenty: "Plenty", low: "Low", out: "Run out" };
 const HISTORY_LIMIT = 8;
+/** Stock phrase may be followed by "of them" / "of those" / etc. — strip the whole tail. */
+const STOCK_PHRASE_OBJECT_TAIL = "(?:\\s+of\\s+(?:them|those|these|'em|it))?";
 const TOMBSTONE_DAYS = 90;
 /** Counts above this stay Plenty with a note; at or below become Low. */
 export const LOW_STOCK_COUNT_THRESHOLD = 5;
@@ -696,11 +698,13 @@ export function understandUpdate(text, inventory, { lastItemId = null } = {}) {
       const at = clause.indexOf(local.phrase);
       const before = clause.slice(0, at).replace(/\b(?:we've|we have|we're|we are|we|i've|i have|i'm|i|there's|there is|there are|got|have|are|is|just|really|so|now|also|and|they're|it's)\b/g, "").trim();
       const after = clause.slice(at + local.phrase.length).replace(/^\s*(?:of|on|for|with|some)\s+/, "").trim();
-      if (!before && after) {
+      if (!before && after && !/^(?:them|those|these|'em|it)$/i.test(after)) {
         stockItemText = stockItemText || after;
         return [];
       }
-      const cleared = clause.replace(new RegExp(`${local.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: of)?`), " ").replace(/\s+/g, " ").trim();
+      const cleared = clause
+        .replace(new RegExp(`${local.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${STOCK_PHRASE_OBJECT_TAIL}`, "i"), " ")
+        .replace(/\s+/g, " ").trim();
       return cleared ? [cleared] : [];
     });
   }

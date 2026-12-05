@@ -98,9 +98,8 @@ export function displayItemTitle(proposal) {
   if (!raw) return "";
   const trimmed = raw.replace(/\s+/g, " ").trim();
   const words = trimmed.split(" ");
-  if (words.length) {
-    const last = words[words.length - 1].toLowerCase();
-    words[words.length - 1] = singular(last);
+  if (words.length === 1) {
+    words[0] = singular(words[0].toLowerCase());
   }
   return formatDisplayName(words.join(" "));
 }
