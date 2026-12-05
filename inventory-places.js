@@ -410,6 +410,65 @@ export function listPlaceNames(inventory) {
     .map((row) => row.name);
 }
 
+/** Case-insensitive match at start of any word in the name ("Ele" → Electrical spares box). */
+export function entityMatchesQuery(name, query) {
+  const q = normalise(String(query || "")).trim();
+  if (!q) return true;
+  const hay = normalise(name);
+  if (hay.startsWith(q)) return true;
+  return hay.split(/\s+/).some((word) => word.startsWith(q));
+}
+
+export function suggestPlacesForInput(inventory, query, limit = 8) {
+  const rows = (inventory.places || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const q = normalise(String(query || "")).trim();
+  const filtered = !q ? rows : rows.filter((p) => entityMatchesQuery(p.name, query));
+  return filtered.slice(0, limit).map((p) => ({ id: p.id, name: p.name }));
+}
+
+export function suggestContainersForInput(inventory, query, { placeId = null } = {}, limit = 8) {
+  let rows = (inventory.containers || []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    placeId: c.placeId,
+    placeName: placeDisplayName(inventory, c.placeId),
+  }));
+  if (placeId) {
+    rows.sort((a, b) => (a.placeId === placeId ? 0 : 1) - (b.placeId === placeId ? 0 : 1));
+  }
+  const q = normalise(String(query || "")).trim();
+  if (q) rows = rows.filter((r) => entityMatchesQuery(r.name, q));
+  return rows.slice(0, limit);
+}
+
+export function locationNamesFromProposal(inventory, item, proposal = {}) {
+  let placeName = String(proposal.placeText || "").trim();
+  let containerName = String(proposal.containerText || "").trim();
+  if (proposal.placeId) placeName = findPlace(inventory, proposal.placeId)?.name || placeName;
+  if (proposal.containerId) {
+    const c = findContainer(inventory, proposal.containerId);
+    containerName = c?.name || containerName;
+    if (!placeName && c?.placeId) {
+      placeName = findPlace(inventory, c.placeId)?.name || "";
+    }
+  }
+  if ((!placeName || !containerName) && (item?.placeId || item?.containerId)) {
+    if (!placeName && item.placeId) placeName = findPlace(inventory, item.placeId)?.name || "";
+    if (!containerName && item.containerId) {
+      containerName = findContainer(inventory, item.containerId)?.name || "";
+      const c = findContainer(inventory, item.containerId);
+      if (!placeName && c?.placeId) placeName = findPlace(inventory, c.placeId)?.name || "";
+    }
+  }
+  if (!placeName && !containerName) {
+    const legacy = proposal.location || item?.legacyLocation || item?.location || "";
+    const parts = parseLegacyLocationParts(legacy);
+    placeName = placeName || parts.placeName || "";
+    containerName = containerName || parts.containerName || "";
+  }
+  return { placeName, containerName };
+}
+
 export function listContainers(inventory) {
   return inventory.containers || [];
 }
@@ -421,6 +480,7 @@ export function rankContainers(text, inventory) {
     .map((c) => {
       const pseudo = { name: c.name, aliases: [], location: "", stock: "plenty" };
       let score = itemSimilarityScore(query, pseudo);
+      if (entityMatchesQuery(c.name, query)) score = Math.max(score, 0.9);
       const rowKey = containerSemanticKey(c.name);
       if (queryKey && rowKey === queryKey) score = Math.max(score, 0.96);
       else if (queryKey && rowKey && queryKey.replace(/\s+box$/, "") === rowKey.replace(/\s+box$/, "")) {
@@ -435,7 +495,10 @@ export function rankContainers(text, inventory) {
 
 export function rankPlaces(text, inventory) {
   const rows = (inventory.places || []).map((p) => ({ id: p.id, name: p.name, location: "", stock: "plenty" }));
-  return rankItemsEnhanced(text, rows).slice(0, 4);
+  return rankItemsEnhanced(text, rows).map((row) => {
+    if (entityMatchesQuery(row.item.name, text)) return { ...row, score: Math.max(row.score, 0.9) };
+    return row;
+  }).sort((a, b) => b.score - a.score).slice(0, 4);
 }
 
 export function moveContainerToPlace(inventory, containerId, placeId, { now = new Date() } = {}) {

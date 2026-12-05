@@ -3,7 +3,7 @@
  * Uses the same rule parsers as understandSearch / understandUpdate.
  */
 
-import { emptyInventory, understandSearch, understandUpdate } from "./inventory.js";
+import { detectStock, emptyInventory, understandSearch, understandUpdate } from "./inventory.js";
 import { finalizeInventoryProposal } from "./inventory-match.js";
 import { findContainer, findPlace, resolveLocationOnProposal } from "./inventory-places.js";
 import { normalizeProposalQuantityAndName } from "./inventory-name-cleanup.js";
@@ -115,8 +115,20 @@ export function buildRulesAddProposal(text, inventory = emptyInventory(), { last
 }
 
 export function polishRulesProposal(proposal, text) {
-  normalizeProposalQuantityAndName(proposal, text);
+  const said = String(text || proposal.said || "");
+  const stock = detectStock(said) || detectStock(proposal.itemText || proposal.name || "");
+  if (stock?.level) proposal.stock = stock.level;
+  if (stock?.count != null) proposal.count = stock.count;
+  normalizeProposalQuantityAndName(proposal, said);
+  if (stock?.level === "plenty" && stock.count == null
+    && /\b(?:quite a few|loads|lots|plenty|a lot)\b/i.test(stock.phrase || said)) {
+    proposal.count = null;
+  }
+  if (stock?.level === "low" && stock.count == null && /\ba couple\b/i.test(stock.phrase || said)) {
+    proposal.count = 2;
+  }
   proposal.name = displayItemTitle(proposal);
+  proposal.stockHeard = proposal.stockHeard || Boolean(stock);
   return proposal;
 }
 

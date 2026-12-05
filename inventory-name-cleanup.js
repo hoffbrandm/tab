@@ -7,6 +7,17 @@ import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
 const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, dozen: 12 };
 const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|dozen)";
 
+const TRAILING_STOCK_TAIL = [
+  /\bquite a few(?:\s+of\s+(?:them|those|these|'em|it))?\b/gi,
+  /\b(?:loads|lots|a load|a lot) of(?:\s+(?:them|those|these|'em|it))?\b/gi,
+  /\ba (?:dozen|handful|bag|box|pack) of(?:\s+(?:them|those|these|'em|it))?\b/gi,
+  /\b(?:running low|only one left|none left|no more left)\b/gi,
+  /\ba couple(?:\s+of\s+(?:them|those|these|'em|it))?\b/gi,
+  /\ba few(?:\s+of\s+(?:them|those|these|'em|it))?\b/gi,
+  /\bsome(?:\s+of\s+(?:them|those|these|'em|it))?\b/gi,
+  /\bplenty(?:\s+of\s+(?:them|those|these|'em|it))?\b/gi,
+];
+
 const STRIP_FROM_NAME = [
   new RegExp(`\\b(?:${NUM}) of (?:them|those|these|'em|it)\\b`, "gi"),
   new RegExp(`\\bwe(?:'ve| have) (?:got |)(?:only |)(?:about |around |roughly )?${NUM}(?: of (?:them|those|these|'em|it))?(?: left| remaining)?\\b`, "gi"),
@@ -23,6 +34,7 @@ const STRIP_FROM_NAME = [
 export function stripQuantityPhrasesFromName(name) {
   let text = String(name || "").replace(/\s+/g, " ").trim();
   for (const re of STRIP_FROM_NAME) text = text.replace(re, " ").replace(/\s+/g, " ").trim();
+  for (const re of TRAILING_STOCK_TAIL) text = text.replace(re, " ").replace(/\s+/g, " ").trim();
   const cleaned = formatDisplayName(text);
   return cleaned || formatDisplayName(name);
 }
@@ -86,6 +98,9 @@ export function extractQuantityCount(text) {
   if (m4) return parseCountToken(m4[1]);
   const mOne = t.match(/\bone of them\b/);
   if (mOne) return 1;
+  if (/\ba couple(?:\s+of\s+(?:them|those|these|'em|it))?\b/.test(t)) return 2;
+  if (/\ba dozen(?:\s+of\s+(?:them|those|these|'em|it))?\b/.test(t)) return 12;
+  if (/\bonly one left\b/.test(t)) return 1;
   return null;
 }
 

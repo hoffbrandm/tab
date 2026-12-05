@@ -2251,6 +2251,44 @@ textarea {
   font-weight: 700;
 }
 .inv-chip.quiet { background: transparent; color: var(--green); border-color: transparent; }
+.inv-suggest-wrap { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.inv-suggest-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  z-index: 30;
+  margin: 2px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: min(40vh, 240px);
+  overflow: auto;
+  background: var(--field-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 10px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+.inv-suggest-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.inv-suggest-option:hover,
+.inv-suggest-option:focus-visible {
+  background: var(--wash, rgb(0 0 0 / 6%));
+}
+@media (prefers-color-scheme: dark) {
+  .inv-suggest-list { box-shadow: 0 8px 28px rgb(0 0 0 / 45%); }
+  .inv-suggest-option:hover,
+  .inv-suggest-option:focus-visible { background: rgb(255 255 255 / 8%); }
+}
+.noir .inv-suggest-option { color: var(--ink); }
 .inv-pick { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 4px; }
 .inv-pick-label {
   margin: 0;

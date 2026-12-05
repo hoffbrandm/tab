@@ -488,6 +488,14 @@ test("the payslip form says what Gross means and checks it against the slip", ()
   assert.ok(form.indexOf('"Net pay", "statedNet"') < form.indexOf("payslip-cats"));
 });
 
+test("inventory where uses separate Room and Box fields", () => {
+  assert.match(app, /name="placeName"/);
+  assert.match(app, /name="containerName"/);
+  assert.match(app, /data-inv-suggest="place"/);
+  assert.match(app, /renderInvSuggestList/);
+  assert.match(css, /\.inv-suggest-list/);
+});
+
 test("photo scan review separates item name, amount, and location", () => {
   const review = app.slice(
     app.indexOf("function inventoryPhotoScanReviewForm"),

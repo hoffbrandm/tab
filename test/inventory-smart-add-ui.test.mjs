@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+import { buildRulesAddProposal } from "../inventory-intent.js";
+import { syncItemLocationFields } from "../inventory-places.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const shotDir = "/opt/cursor/artifacts";
+const at = "2026-12-05T00:00:00.000Z";
+
+const SEED = {
+  version: 2,
+  places: [{ id: "p-w", name: "Workshop", createdAt: at, updatedAt: at }],
+  containers: [{
+    id: "c-e",
+    name: "Electrical spares box",
+    placeId: "p-w",
+    needsPlace: false,
+    createdAt: at,
+    updatedAt: at,
+  }],
+  items: [{
+    id: "sock",
+    name: "Single gang plug socket",
+    stock: "plenty",
+    count: 2,
+    containerId: "c-e",
+    createdAt: at,
+    updatedAt: at,
+  }],
+  deleted: [],
+  notDuplicates: [],
+};
+
+function startStaticServer(dir, port) {
+  return new Promise((resolve) => {
+    const server = createServer((req, res) => {
+      const path = req.url?.split("?")[0] || "/";
+      const file = path === "/" ? "/index.html" : path;
+      try {
+        const full = join(dir, decodeURIComponent(file));
+        const ext = full.slice(full.lastIndexOf("."));
+        const types = { ".js": "application/javascript", ".css": "text/css", ".html": "text/html" };
+        res.writeHead(200, { "content-type": types[ext] || "text/plain" });
+        res.end(readFileSync(full));
+      } catch {
+        if (!res.headersSent) res.writeHead(404).end();
+      }
+    });
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+test("smart add UI screenshots at 390px light and dark", async () => {
+  mkdirSync(shotDir, { recursive: true });
+  const port = 20400 + Math.floor(Math.random() * 200);
+  const server = await startStaticServer(join(root, "_site"), port);
+  const { webkit } = await import("playwright");
+
+  const said = "plug socket screws quite a few of them";
+  const invLike = {
+    version: 2,
+    places: SEED.places,
+    containers: SEED.containers,
+    items: SEED.items,
+  };
+  syncItemLocationFields(invLike);
+  const p = buildRulesAddProposal(said, invLike);
+  p.pickId = "new";
+
+  for (const mode of ["light", "dark"]) {
+    const browser = await webkit.launch();
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      colorScheme: mode,
+    });
+    await context.addInitScript((seed) => {
+      sessionStorage.setItem("tab.test.inventory", JSON.stringify(seed));
+    }, SEED);
+    const page = await context.newPage();
+    try {
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+      await page.locator('[data-action="local-workbook"]').tap({ timeout: 15000 });
+      await page.waitForFunction(
+        () => typeof window.__tabE2e?.openInventoryConfirmFixture === "function",
+        { timeout: 15000 },
+      );
+      await page.goto(`http://127.0.0.1:${port}/#/inventory`, { waitUntil: "domcontentloaded" });
+      await page.evaluate(({ prop, text }) => {
+        window.__tabE2e.openInventoryConfirmFixture(prop, text);
+      }, { prop: JSON.parse(JSON.stringify(p)), text: said });
+      await page.waitForSelector("#inv-quick-confirm-form", { timeout: 15000 });
+      await page.screenshot({
+        path: join(shotDir, `inventory-smart-add-plug-screws-390-${mode}.png`),
+        fullPage: false,
+      });
+      const confirm = page.locator("#inv-quick-confirm-form");
+      await confirm.locator('[name="placeName"]').fill("");
+      await confirm.locator('[name="containerName"]').fill("Ele");
+      await confirm.locator('.inv-suggest-list:not([hidden])').waitFor({ timeout: 5000 });
+      await page.screenshot({
+        path: join(shotDir, `inventory-suggest-ele-390-${mode}.png`),
+        fullPage: false,
+      });
+      await page.evaluate(() => {
+        window.__tabE2e.openSheet("inv-item", null, "");
+      });
+      const itemForm = page.locator("#inv-item-form");
+      await itemForm.waitFor({ timeout: 10000 });
+      await page.screenshot({
+        path: join(shotDir, `inventory-edit-room-box-390-${mode}.png`),
+        fullPage: false,
+      });
+      assert.ok(await itemForm.locator('[name="placeName"]').count());
+      assert.ok(await itemForm.locator('[name="containerName"]').count());
+      assert.equal(await itemForm.locator('input[name="location"]').count(), 0);
+    } finally {
+      await browser.close();
+    }
+  }
+
+  server.close();
+});

@@ -7,6 +7,8 @@ import {
   matchLabelForItem,
 } from "../inventory-name-cleanup.js";
 import { understandUpdate, applyUpdate, emptyInventory, parseInventory } from "../inventory.js";
+import { buildRulesAddProposal } from "../inventory-intent.js";
+import { syncItemLocationFields } from "../inventory-places.js";
 
 const at = "2026-01-01T00:00:00.000Z";
 
@@ -67,6 +69,49 @@ test("understandUpdate: two gang socket with count and electrical box", () => {
   assert.equal(p.name, "Two gang socket");
   assert.equal(p.count, 3);
   assert.match(p.location || p.containerText || "", /electrical/i);
+});
+
+test("quite a few of them is stripped from the item name", () => {
+  assert.equal(
+    stripQuantityPhrasesFromName("Plug socket screws quite a few of them"),
+    "Plug socket screws",
+  );
+});
+
+test("extractQuantityCount handles a couple and a dozen", () => {
+  assert.equal(extractQuantityCount("we have a couple of them"), 2);
+  assert.equal(extractQuantityCount("a dozen in the tub"), 12);
+});
+
+test("buildRulesAddProposal: plug socket screws quite a few", () => {
+  const inv = inventoryFixtureElectrical();
+  inv.places.push({ id: "p-work", name: "Workshop", createdAt: at, updatedAt: at });
+  inv.containers.push({
+    id: "c-spares",
+    name: "Electrical spares box",
+    placeId: "p-work",
+    needsPlace: false,
+    createdAt: at,
+    updatedAt: at,
+  });
+  inv.items.push({
+    id: "sock",
+    name: "Single gang plug socket",
+    stock: "plenty",
+    count: 2,
+    containerId: "c-spares",
+    placeId: null,
+    location: "",
+    aliases: [],
+    history: [],
+    createdAt: at,
+    updatedAt: at,
+  });
+  syncItemLocationFields(inv);
+  const p = buildRulesAddProposal("plug socket screws quite a few of them", inv);
+  assert.match(p.name, /plug socket screw/i);
+  assert.equal(p.stock, "plenty");
+  assert.equal(p.count, null);
 });
 
 test("applyUpdate persists count on new item", () => {

@@ -4,6 +4,7 @@
  */
 
 import { formatDisplayName, levenshtein, normalise, phraseScore, singular, tokens } from "./inventory-text.js";
+import { stripQuantityPhrasesFromName } from "./inventory-name-cleanup.js";
 import { matchLabelForItem } from "./inventory-name-cleanup.js";
 import { modelTokensConflict } from "./inventory-model-tokens.js";
 
@@ -120,7 +121,21 @@ export function itemLabels(item) {
   return [...names, ...(item.aliases || [])];
 }
 
+/** Last significant word differs (e.g. screws vs socket) — not the same stock line. */
+export function headNounConflict(said, itemName) {
+  const tail = (text) => {
+    const parts = tokens(stripQuantityPhrasesFromName(text));
+    return parts.length ? singular(parts[parts.length - 1]) : "";
+  };
+  const a = tail(said);
+  const b = tail(itemName);
+  if (!a || !b || a === b) return false;
+  if (a.length < 3 || b.length < 3) return false;
+  return true;
+}
+
 export function itemSimilarityScore(said, item) {
+  if (headNounConflict(said, item.name)) return 0;
   const keySaid = normaliseItemKey(said);
   const labels = itemLabels(item);
   let score = 0;
@@ -182,7 +197,9 @@ export function finalizeInventoryProposal(proposal, inventory) {
   const typed = formatDisplayName(proposal.itemText || proposal.name || "");
   proposal.typedName = typed;
   const ranked = rankItemsEnhanced(typed, items).filter((row) => row.score > 0.32).slice(0, 3);
-  proposal.candidates = ranked.map((row) => candidateRow(row.item, row.score));
+  proposal.candidates = ranked
+    .filter((row) => !headNounConflict(typed, row.item.name))
+    .map((row) => candidateRow(row.item, row.score));
 
   let confident = false;
   const found = findExistingByName(inventory, typed);

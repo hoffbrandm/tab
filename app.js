@@ -146,6 +146,9 @@ import {
   renameContainerRecord,
   renamePlace,
   resolveLocationOnProposal,
+  suggestContainersForInput,
+  suggestPlacesForInput,
+  locationNamesFromProposal,
   syncItemLocationFields,
   mergeInventories,
   duplicateDisplayMeta,
@@ -2768,6 +2771,17 @@ function openLocalWorkbook() {
     async runPhotoScanFromFile(file) {
       await startPhotoScanFromFile(file);
     },
+    openInventoryConfirmFixture(proposal, said = "") {
+      inventoryInlineUpdate = {
+        phase: "confirm",
+        text: said,
+        draftText: said,
+        proposal,
+        error: "",
+      };
+      modal = null;
+      render();
+    },
     openPhotoScanReviewFixture(itemRows, previewDataUrl = "") {
       const payload = validatePhotoScanPayload({ items: itemRows });
       if (!payload) throw new Error("Invalid photo scan fixture.");
@@ -3355,6 +3369,7 @@ document.addEventListener("input", (event) => {
   if (event.target.closest("#transaction-form")) updateLiveSplit();
   if (event.target.closest("#payslip-form")) updatePayslipNet();
   if (event.target.dataset?.scanName) updateScanNameParseHint(event.target);
+  if (event.target.dataset?.invSuggest) renderInvSuggestList(event.target);
   if (event.target.closest("#per-diem-form")) updatePerDiemRate();
   const field = event.target.dataset.action;
   if (field === "pending-amount" || field === "pending-note") updatePendingField(event.target);
@@ -4581,14 +4596,11 @@ function inventoryPlacePickMarkup(p) {
 }
 
 function inventoryWhereConfirmFields(p) {
-  const chips = inventoryContainerPickMarkup(p) + inventoryPlacePickMarkup(p);
-  if (chips) {
-    return `<div class="inv-where-confirm">
-      ${chips}
-      <label class="visually-hidden">Location<input name="location" maxlength="160" value="${esc(p.location || "")}" /></label>
-    </div>`;
-  }
-  return locationField(p.location, { chipsWhenFilled: false, suggestions: p.locationSuggestions, placeholder: p.locationIsHere ? "Where’s “here”? Pick or type" : "e.g. Sticky stuff box · Walk-in" });
+  const picks = inventoryContainerPickMarkup(p) + inventoryPlacePickMarkup(p);
+  return `<div class="inv-where-confirm">
+    ${inventoryRoomBoxFields(null, p)}
+    ${picks ? `<div class="inv-where-picks">${picks}</div>` : ""}
+  </div>`;
 }
 
 function inventoryItemPickMarkup(p) {
@@ -5427,9 +5439,10 @@ async function commitInventoryProposalFromSmart(said) {
       applyUpdate(inventory, {
         itemId: payload.itemId,
         name: row.name,
-        location: row.location?.trim() || ex?.location || "",
         containerId: row.containerId || null,
         placeId: row.placeId || null,
+        containerName: row.containerText || undefined,
+        placeName: row.placeText || undefined,
         stock: row.stock,
         count: row.count,
         note: row.note,
@@ -5517,7 +5530,8 @@ function snapshotInventoryForm() {
   if (!proposal) return;
   const data = new FormData(form);
   if (data.has("name")) proposal.name = String(data.get("name"));
-  if (data.has("location")) proposal.location = String(data.get("location"));
+  if (data.has("placeName")) proposal.placeText = String(data.get("placeName"));
+  if (data.has("containerName")) proposal.containerText = String(data.get("containerName"));
   if (data.has("stock")) proposal.stock = String(data.get("stock"));
   if (data.has("note")) proposal.note = String(data.get("note"));
   if (data.has("aliases")) proposal.aliasesText = String(data.get("aliases"));
@@ -5677,38 +5691,22 @@ function commitInventoryPhoto(compressed, itemId) {
   cacheOfflineInventorySnapshot();
 }
 
-function manualItemLocationFields(item, proposal = {}) {
-  const places = distinctPlaces(inventory);
-  const containers = [...(inventory.containers || [])].sort((a, b) => a.name.localeCompare(b.name));
-  let placeId = proposal.placeId ?? item?.placeId ?? "";
-  const containerId = proposal.containerId ?? item?.containerId ?? "";
-  if (containerId && containerId !== "__new__") {
-    const box = findContainer(inventory, containerId);
-    if (box?.placeId) placeId = box.placeId;
-  }
-  const showNewPlace = placeId === "__new__";
-  const showNewBox = containerId === "__new__";
-  return `<fieldset class="inv-manual-loc"><legend>Where</legend>
-    <label>Box <span class="optional">or container</span>
-      <select name="containerId" data-action="inv-manual-container">
-        <option value="">—</option>
-        ${containers.map((c) => {
-    const room = c.placeId ? findPlace(inventory, c.placeId)?.name : "";
-    return `<option value="${esc(c.id)}"${containerId === c.id ? " selected" : ""}>${esc(c.name)}${room ? ` · ${esc(room)}` : ""}</option>`;
-  }).join("")}
-        <option value="__new__"${containerId === "__new__" ? " selected" : ""}>+ New box</option>
-      </select>
-      <input type="text" name="newContainer" maxlength="80" class="inv-manual-new${showNewBox ? "" : " inv-is-hidden"}" data-new-for="container" placeholder="Box name"${showNewBox ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
+function inventoryRoomBoxFields(item, proposal = {}) {
+  const { placeName, containerName } = locationNamesFromProposal(inventory, item, proposal);
+  return `<fieldset class="inv-room-box inv-manual-loc"><legend>Where</legend>
+    <label class="inv-suggest-wrap">Room
+      <input type="text" name="placeName" maxlength="80" value="${esc(placeName)}" placeholder="e.g. Workshop" autocomplete="off" autocapitalize="words" enterkeyhint="next" data-inv-suggest="place" />
+      <ul class="inv-suggest-list" data-inv-suggest-list="place" hidden aria-label="Room suggestions"></ul>
     </label>
-    <label>Room
-      <select name="placeId" data-action="inv-manual-place">
-        <option value="">—</option>
-        ${places.map((place) => `<option value="${esc(place.id)}"${placeId === place.id ? " selected" : ""}>${esc(place.name)}</option>`).join("")}
-        <option value="__new__"${placeId === "__new__" ? " selected" : ""}>+ New room</option>
-      </select>
-      <input type="text" name="newPlace" maxlength="80" class="inv-manual-new${showNewPlace ? "" : " inv-is-hidden"}" data-new-for="place" placeholder="Room name"${showNewPlace ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
+    <label class="inv-suggest-wrap">Box <span class="optional">optional</span>
+      <input type="text" name="containerName" maxlength="80" value="${esc(containerName)}" placeholder="e.g. Electrical spares box" autocomplete="off" autocapitalize="words" enterkeyhint="done" data-inv-suggest="container" />
+      <ul class="inv-suggest-list" data-inv-suggest-list="container" hidden aria-label="Box suggestions"></ul>
     </label>
   </fieldset>`;
+}
+
+function manualItemLocationFields(item, proposal = {}) {
+  return inventoryRoomBoxFields(item, proposal);
 }
 
 function temporaryLocationFields(item, proposal = {}) {
@@ -5772,20 +5770,22 @@ function awayLocationChangeFromForm(data) {
 
 
 function manualLocationChangeFromForm(data, item) {
-  const placePick = String(data.get("placeId") || "");
-  const containerPick = String(data.get("containerId") || "");
+  const placeName = String(data.get("placeName") || "").trim();
+  const containerName = String(data.get("containerName") || "").trim();
   const change = {};
-  if (placePick === "__new__") {
-    const name = String(data.get("newPlace") || "").trim();
-    if (name) change.placeName = name;
-  } else if (placePick) change.placeId = placePick;
-  if (containerPick === "__new__") {
-    const name = String(data.get("newContainer") || "").trim();
-    if (name) change.containerName = name;
-  } else if (containerPick) change.containerId = containerPick;
-  if (!change.placeId && !change.placeName && !change.containerId && !change.containerName) {
-    const loc = String(data.get("location") || item?.location || "").trim();
-    if (loc) change.location = loc;
+  if (!placeName && !containerName) return change;
+  if (placeName) {
+    const match = suggestPlacesForInput(inventory, placeName, 6)
+      .find((row) => normaliseItemKey(row.name) === normaliseItemKey(placeName));
+    if (match) change.placeId = match.id;
+    else change.placeName = placeName;
+  }
+  if (containerName) {
+    const placeId = change.placeId || item?.placeId || null;
+    const match = suggestContainersForInput(inventory, containerName, { placeId }, 8)
+      .find((row) => normaliseItemKey(row.name) === normaliseItemKey(containerName));
+    if (match) change.containerId = match.id;
+    else change.containerName = containerName;
   }
   return change;
 }
@@ -6135,6 +6135,7 @@ function saveInventoryQuickConfirm(event) {
   snapshotInventoryForm();
   const p = inventoryInlineUpdate.proposal;
   if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
+  resolveLocationOnProposal(inventory, p);
   applyProposalLocationPick(inventory, p);
   const learnAlias = p.heardItemName && normaliseItemKey(p.heardItemName) !== normaliseItemKey(p.name) ? p.heardItemName : "";
   const rows = p.aiProposals?.length > 1 ? p.aiProposals : [p];
@@ -6143,12 +6144,13 @@ function saveInventoryQuickConfirm(event) {
       const alias = row === p ? learnAlias : "";
       const payload = inventorySavePayloadFromProposal(row);
       const ex = payload.itemId ? inventoryItem(payload.itemId) : null;
+      const locChange = manualLocationChangeFromForm(new FormData(event.target), ex);
       applyUpdate(inventory, {
         itemId: payload.itemId,
         name: row.name,
-        location: row.location?.trim() || ex?.location || "",
-        containerId: row.containerId || null,
-        placeId: row.placeId || null,
+        ...locChange,
+        containerId: locChange.containerId ?? row.containerId ?? null,
+        placeId: locChange.placeId ?? row.placeId ?? null,
         stock: row.stock,
         count: row.count,
         note: row.note,
@@ -6179,6 +6181,7 @@ function saveInventoryUpdate(event) {
   snapshotInventoryForm();
   const p = modal.proposal;
   if (!p.name.trim()) return showFormError("Give the item a name.", event.target);
+  resolveLocationOnProposal(inventory, p);
   applyProposalLocationPick(inventory, p);
   const learnAlias = p.heardItemName && normaliseItemKey(p.heardItemName) !== normaliseItemKey(p.name) ? p.heardItemName : "";
   const rows = p.aiProposals?.length > 1 ? p.aiProposals : [p];
@@ -6188,12 +6191,13 @@ function saveInventoryUpdate(event) {
       applyProposalLocationPick(inventory, row);
       const payload = inventorySavePayloadFromProposal(row);
       const ex = payload.itemId ? inventoryItem(payload.itemId) : null;
+      const locChange = manualLocationChangeFromForm(new FormData(event.target), ex);
       applyUpdate(inventory, {
         itemId: payload.itemId,
         name: row.name,
-        location: row.location?.trim() || ex?.location || "",
-        containerId: row.containerId || null,
-        placeId: row.placeId || null,
+        ...locChange,
+        containerId: locChange.containerId ?? row.containerId ?? null,
+        placeId: locChange.placeId ?? row.placeId ?? null,
         stock: row.stock,
         count: row.count,
         note: row.note,
@@ -6288,6 +6292,37 @@ function undoInventory() {
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   render();
   showToast("Undone");
+}
+
+function resolvedPlaceIdForSuggestForm(form) {
+  if (!form) return null;
+  const placeName = String(new FormData(form).get("placeName") || "").trim();
+  if (!placeName) return null;
+  const match = suggestPlacesForInput(inventory, placeName, 6)
+    .find((row) => normaliseItemKey(row.name) === normaliseItemKey(placeName));
+  return match?.id || null;
+}
+
+function renderInvSuggestList(input) {
+  const kind = input?.dataset?.invSuggest;
+  if (!kind) return;
+  const form = input.closest("form");
+  const list = form?.querySelector(`[data-inv-suggest-list="${kind}"]`);
+  if (!list) return;
+  const query = input.value;
+  const rows = kind === "place"
+    ? suggestPlacesForInput(inventory, query)
+    : suggestContainersForInput(inventory, query, { placeId: resolvedPlaceIdForSuggestForm(form) });
+  if (!query.trim() || !rows.length || document.activeElement !== input) {
+    list.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+  list.hidden = false;
+  list.innerHTML = rows.map((row) => {
+    const label = kind === "container" && row.placeName ? `${row.name} · ${row.placeName}` : row.name;
+    return `<li><button type="button" class="inv-suggest-option" data-action="inv-suggest-pick" data-kind="${esc(kind)}" data-name="${esc(row.name)}"${row.placeName ? ` data-place="${esc(row.placeName)}"` : ""}>${esc(label)}</button></li>`;
+  }).join("");
 }
 
 function updateScanNameParseHint(input) {
@@ -6797,10 +6832,37 @@ function handleInventoryClick(action, target, event) {
     if (inventoryInlineUpdate.phase === "confirm") render();
     else renderModal({ focus: false });
   }
+  if (action === "inv-suggest-pick") {
+    event.preventDefault();
+    const form = target.closest("form");
+    if (!form) return;
+    const kind = target.dataset.kind;
+    const name = target.dataset.name || "";
+    const place = target.dataset.place || "";
+    const placeInput = form.querySelector('[name="placeName"]');
+    const boxInput = form.querySelector('[name="containerName"]');
+    if (kind === "place" && placeInput) {
+      placeInput.value = name;
+      renderInvSuggestList(placeInput);
+    } else if (kind === "container" && boxInput) {
+      boxInput.value = name;
+      if (place && placeInput) placeInput.value = place;
+      renderInvSuggestList(boxInput);
+    }
+    const list = form.querySelector(`[data-inv-suggest-list="${kind}"]`);
+    if (list) {
+      list.hidden = true;
+      list.replaceChildren();
+    }
+    return;
+  }
   if (action === "inv-place") {
     event.preventDefault();
-    const input = document.querySelector('#inv-quick-confirm-form input[name="location"], .modal input[name="location"]');
-    if (input) input.value = extra || "";
+    const input = document.querySelector('#inv-quick-confirm-form input[name="placeName"], .modal input[name="placeName"]');
+    if (input) {
+      input.value = extra || "";
+      renderInvSuggestList(input);
+    }
   }
   if (action === "inv-delete-from-form") { event.preventDefault(); removeInventoryItem(id); }
 }

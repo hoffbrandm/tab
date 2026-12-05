@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  entityMatchesQuery,
+  suggestContainersForInput,
+  locationNamesFromProposal,
+  parseLegacyLocationParts,
+} from "../inventory-places.js";
+import { headNounConflict } from "../inventory-match.js";
+import { parseInventory } from "../inventory.js";
+
+const at = "2026-01-01T00:00:00.000Z";
+
+const inv = parseInventory({
+  version: 2,
+  places: [{ id: "p-w", name: "Workshop", createdAt: at, updatedAt: at }],
+  containers: [{
+    id: "c-e",
+    name: "Electrical spares box",
+    placeId: "p-w",
+    needsPlace: false,
+    createdAt: at,
+    updatedAt: at,
+  }],
+  items: [],
+});
+
+test("entityMatchesQuery matches word prefixes case-insensitively", () => {
+  assert.equal(entityMatchesQuery("Electrical spares box", "Ele"), true);
+  assert.equal(entityMatchesQuery("Workshop", "wor"), true);
+  assert.equal(entityMatchesQuery("Kitchen", "gar"), false);
+});
+
+test("suggestContainersForInput finds Electrical spares box for Ele", () => {
+  const rows = suggestContainersForInput(inv, "Ele", {}, 6);
+  assert.equal(rows[0].name, "Electrical spares box");
+});
+
+test("locationNamesFromProposal splits legacy box and room", () => {
+  const names = locationNamesFromProposal(inv, null, {
+    location: "Electrical spares box · Workshop",
+  });
+  assert.equal(names.containerName, "Electrical spares box");
+  assert.equal(names.placeName, "Workshop");
+});
+
+test("parseLegacyLocationParts does not merge into one field value", () => {
+  const parts = parseLegacyLocationParts("Electrical spares box · Workshop");
+  assert.equal(parts.containerName, "Electrical spares box");
+  assert.equal(parts.placeName, "Workshop");
+});
+
+test("headNounConflict rejects screws vs socket update match", () => {
+  assert.equal(headNounConflict("plug socket screws", "Single gang plug socket"), true);
+  assert.equal(headNounConflict("M3 screw", "M3 screw"), false);
+});
