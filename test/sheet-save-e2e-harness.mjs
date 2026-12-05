@@ -18,10 +18,33 @@ export function startStaticServer(dir) {
         res.writeHead(200, { "content-type": types[ext] || "text/plain" });
         res.end(readFileSync(full));
       } catch {
-        res.writeHead(404).end();
+        if (!res.headersSent) res.writeHead(404).end();
       }
     });
     server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+/** Wait for sign-in gate after async boot, then open an in-memory workbook (127.0.0.1 only). */
+/** Client-side route without reloading (keeps in-memory local workbook). */
+export async function goToHashScreen(page, screen = "home") {
+  await page.evaluate((name) => {
+    const hash = `#/${name}`;
+    history.pushState(null, "", hash);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, screen);
+  await page.waitForFunction(
+    (name) => document.querySelector(".app-shell") && location.hash.includes(name),
+    screen,
+    { timeout: 15000 },
+  );
+}
+
+export async function openLocalWorkbook(page, port) {
+  await page.waitForSelector('[data-action="local-workbook"]', { timeout: 20000 });
+  await page.locator('[data-action="local-workbook"]').tap();
+  await page.waitForFunction(() => typeof window.__tabE2e?.household === "function", {
+    timeout: 20000,
   });
 }
 
@@ -29,8 +52,7 @@ export async function ensureTabE2e(page, port) {
   const ready = await page.evaluate(() => typeof window.__tabE2e?.household === "function");
   if (ready) return;
   await page.goto(`http://127.0.0.1:${port}/`);
-  await page.locator('[data-action="local-workbook"]').tap();
-  await page.waitForFunction(() => typeof window.__tabE2e?.household === "function");
+  await openLocalWorkbook(page, port);
 }
 
 export async function launchWebKitPage(port) {
@@ -47,8 +69,7 @@ export async function launchWebKitPage(port) {
     hasTouch: true,
   })).newPage();
   await page.goto(`http://127.0.0.1:${port}/`);
-  await page.locator('[data-action="local-workbook"]').tap();
-  await page.waitForFunction(() => window.__tabE2e);
+  await openLocalWorkbook(page, port);
   return { browser, page, webkit };
 }
 

@@ -40,7 +40,7 @@ export function opaqueBackgroundRgb(el, getComputedStyleFn) {
   return bodyBg || [246, 245, 242];
 }
 
-const PAGE_SELECTORS = "button,a,select,input,textarea,h1,h2,h3,p,span,strong,small,summary,label,.dock-item,.inv-switch button,.inv-dup-mini,.inv-dup-mini-name,.inv-dup-btn,.inv-browse-field select,.wordmark,.status-chip,.inv-search-row input,.inv-quick-update-row input,#toast.show .toast-text,#toast.show .toast-undo";
+const PAGE_SELECTORS = "button,a,select,input,textarea,h1,h2,h3,p,span,strong,small,summary,label,.dock-item,.dock-item.on,.inv-switch button,.inv-dup-mini,.inv-dup-mini-name,.inv-dup-btn,.inv-browse-field select,.wordmark,.status-chip,.inv-search-row input,.inv-quick-update-row input,#toast.show .toast-text,#toast.show .toast-undo,.inv-pick-row,.inv-pick-row.on,.inv-pick-title,.inv-pick-meta,.segmented span,.inv-suggest-option,.inv-chip,.inv-chip.on,.primary,.secondary,.back,.tick,.tick-box,.tick.on .tick-box,.check-row input,.payslip-line-effect-toggle,.tick.on,.line-done strong";
 
 /** Core contrast scan (usable in browser evaluate or Node with JSDOM). */
 export function runContrastAudit(minRatio = 4.5) {

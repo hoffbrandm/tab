@@ -5,7 +5,10 @@ import {
   suggestContainersForInput,
   locationNamesFromProposal,
   parseLegacyLocationParts,
+  proposalHadSpokenLocation,
+  clearResolvedLocationFromProposal,
 } from "../inventory-places.js";
+import { buildRulesAddProposal } from "../inventory-intent.js";
 import { headNounConflict } from "../inventory-match.js";
 import { parseInventory } from "../inventory.js";
 
@@ -53,4 +56,30 @@ test("parseLegacyLocationParts does not merge into one field value", () => {
 test("headNounConflict rejects screws vs socket update match", () => {
   assert.equal(headNounConflict("plug socket screws", "Single gang plug socket"), true);
   assert.equal(headNounConflict("M3 screw", "M3 screw"), false);
+});
+
+test("short add with no place leaves room and box empty on confirm", () => {
+  const seeded = parseInventory({
+    ...inv,
+    items: [{
+      id: "sock",
+      name: "Single gang plug socket",
+      stock: "plenty",
+      count: 2,
+      containerId: "c-e",
+      createdAt: at,
+      updatedAt: at,
+    }],
+  });
+  const said = "plug socket screws quite a few of them";
+  const p = buildRulesAddProposal(said, seeded);
+  p.pickId = "new";
+  assert.equal(p.name, "Plug socket screws");
+  assert.equal(proposalHadSpokenLocation(p), false);
+  const names = locationNamesFromProposal(seeded, seeded.items[0], p);
+  assert.equal(names.placeName, "");
+  assert.equal(names.containerName, "");
+  clearResolvedLocationFromProposal(p);
+  assert.equal(p.containerId, null);
+  assert.equal(p.placeId, null);
 });

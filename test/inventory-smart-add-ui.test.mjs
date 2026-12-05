@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { buildRulesAddProposal } from "../inventory-intent.js";
 import { syncItemLocationFields } from "../inventory-places.js";
+import { contrastRatio } from "./theme-contrast-lib.mjs";
+import { openLocalWorkbook } from "./sheet-save-e2e-harness.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const shotDir = "/opt/cursor/artifacts";
@@ -87,7 +89,7 @@ async function shotConfirmViewport(page, confirm, path) {
 
 async function bootInventoryPage(page, port, seed) {
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
-  await page.locator('[data-action="local-workbook"]').tap({ timeout: 15000 });
+  await openLocalWorkbook(page, port);
   await page.waitForFunction(
     () => typeof window.__tabE2e?.openInventoryConfirmFixture === "function",
     { timeout: 15000 },
@@ -148,7 +150,26 @@ test("smart add UI screenshots at 390px light and dark", async () => {
       assert.equal(nameVal, "Plug socket screws");
       const countVal = await confirm.locator('[name="count"]').inputValue();
       assert.equal(countVal, "");
+      assert.equal(await confirm.locator('[name="placeName"]').inputValue(), "");
+      assert.equal(await confirm.locator('[name="containerName"]').inputValue(), "");
       await confirm.locator('input[name="stock"][value="plenty"]').isChecked();
+      if (mode === "dark") {
+        const pickOn = confirm.locator(".inv-pick-row.on").first();
+        const colors = await pickOn.evaluate((el) => {
+          const parse = (v) => {
+            const m = v.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+          };
+          let node = el;
+          while (node) {
+            const bg = parse(getComputedStyle(node).backgroundColor);
+            if (bg.some((n) => n > 0)) return { fg: parse(getComputedStyle(el).color), bg };
+            node = node.parentElement;
+          }
+          return { fg: parse(getComputedStyle(el).color), bg: [18, 32, 24] };
+        });
+        assert.ok(contrastRatio(colors.fg, colors.bg) >= 4.5, "selected pick row contrast in dark");
+      }
 
       await shotConfirmViewport(
         page,
@@ -202,7 +223,8 @@ test("smart add UI screenshots at 390px light and dark", async () => {
       await itemForm.waitFor({ timeout: 10000 });
       assert.equal(await itemForm.locator('[name="placeName"]').inputValue(), "Workshop");
       assert.equal(await itemForm.locator('[name="containerName"]').inputValue(), "Electrical spares box");
-      await itemForm.locator(".inv-stock-field").scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await itemForm.locator("fieldset.inv-room-box").scrollIntoViewIfNeeded();
       await page.screenshot({
         path: join(shotDir, `inventory-edit-legacy-split-390-${mode}.png`),
         fullPage: false,

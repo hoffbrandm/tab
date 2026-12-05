@@ -135,6 +135,8 @@ export {
   listPlaceNames,
   locationFilterOptions,
   locationNamesFromProposal,
+  proposalHadSpokenLocation,
+  clearResolvedLocationFromProposal,
   suggestContainersForInput,
   suggestPlacesForInput,
   moveContainerToPlace,

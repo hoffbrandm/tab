@@ -5,7 +5,13 @@
 
 import { detectStock, emptyInventory, understandSearch, understandUpdate } from "./inventory.js";
 import { finalizeInventoryProposal } from "./inventory-match.js";
-import { findContainer, findPlace, resolveLocationOnProposal } from "./inventory-places.js";
+import {
+  clearResolvedLocationFromProposal,
+  findContainer,
+  findPlace,
+  proposalHadSpokenLocation,
+  resolveLocationOnProposal,
+} from "./inventory-places.js";
 import { normalizeProposalQuantityAndName } from "./inventory-name-cleanup.js";
 import { formatDisplayName, normalise, singular } from "./inventory-text.js";
 
@@ -109,6 +115,10 @@ export function buildRulesAddProposal(text, inventory = emptyInventory(), { last
   const proposal = understandUpdate(text, inventory, { lastItemId });
   finalizeInventoryProposal(proposal, inventory);
   if (!proposal.locationIsHere) resolveLocationOnProposal(inventory, proposal);
+  if ((proposal.pickId === "new" || proposal.forceNew || proposal.isNew)
+    && !proposalHadSpokenLocation(proposal)) {
+    clearResolvedLocationFromProposal(proposal);
+  }
   polishRulesProposal(proposal, text);
   return proposal;
 }

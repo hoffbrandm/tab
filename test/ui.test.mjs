@@ -542,6 +542,14 @@ test("a month input is sized to a month, and an accordion looks like one", () =>
   assert.match(section, /border-radius/);
 });
 
+test("planned ticks use theme variables for dark mode contrast", () => {
+  assert.match(css, /--tick-box-bg/);
+  assert.match(css, /--tick-box-on-bg/);
+  assert.match(css, /\.tick\.on \.tick-box[\s\S]*var\(--tick-box-on-check-fg\)/);
+  assert.match(app, /focusPendingAmountInput/);
+  assert.match(app, /focusPendingAmountInput\(newId\)/);
+});
+
 test("pending takes a credit, and the monthly form drops the duplicate due rule", () => {
   assert.match(app, /requireSignedMoney\(data\.get\("amount"\), "amount"\)/);
   assert.match(app, /parseSignedMoney\(input\.value\)/);

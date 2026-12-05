@@ -413,7 +413,7 @@ export function listPlaceNames(inventory) {
 /** Case-insensitive match at start of any word in the name ("Ele" → Electrical spares box). */
 export function entityMatchesQuery(name, query) {
   const q = normalise(String(query || "")).trim();
-  if (!q) return true;
+  if (!q) return false;
   const hay = normalise(name);
   if (hay.startsWith(q)) return true;
   return hay.split(/\s+/).some((word) => word.startsWith(q));
@@ -441,7 +441,41 @@ export function suggestContainersForInput(inventory, query, { placeId = null } =
   return rows.slice(0, limit);
 }
 
+/** True when the utterance named a place/box (not just fuzzy inventory resolve). */
+export function proposalHadSpokenLocation(proposal) {
+  if (!proposal || proposal.locationIsHere) return false;
+  if (String(proposal.locationRaw || "").trim()) return true;
+  if (String(proposal.containerText || "").trim()) return true;
+  if (String(proposal.placeText || "").trim()) return true;
+  const said = String(proposal.said || "").trim();
+  if (/\b(?:in|into|at|inside|on|onto|under)\s+(?:the\s+)?[a-z0-9]/i.test(said)) return true;
+  if (/\b(?:belongs in|put in|moved to|back in)\b/i.test(said)) return true;
+  return false;
+}
+
+export function clearResolvedLocationFromProposal(proposal) {
+  if (!proposal) return proposal;
+  proposal.containerId = null;
+  proposal.placeId = null;
+  proposal.containerText = "";
+  proposal.placeText = "";
+  proposal.location = "";
+  proposal.pickContainerId = "new";
+  proposal.pickPlaceId = "";
+  proposal.showContainerPicker = false;
+  proposal.showPlacePicker = false;
+  proposal.needsPlace = false;
+  return proposal;
+}
+
 export function locationNamesFromProposal(inventory, item, proposal = {}) {
+  const addingNewLine = proposal.pickId === "new" || proposal.forceNew === true;
+  if (addingNewLine && !proposalHadSpokenLocation(proposal)) {
+    return {
+      placeName: String(proposal.placeText || "").trim(),
+      containerName: String(proposal.containerText || "").trim(),
+    };
+  }
   let placeName = String(proposal.placeText || "").trim();
   let containerName = String(proposal.containerText || "").trim();
   if (proposal.placeId) placeName = findPlace(inventory, proposal.placeId)?.name || placeName;

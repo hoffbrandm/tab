@@ -149,6 +149,8 @@ import {
   suggestContainersForInput,
   suggestPlacesForInput,
   locationNamesFromProposal,
+  clearResolvedLocationFromProposal,
+  proposalHadSpokenLocation,
   syncItemLocationFields,
   mergeInventories,
   duplicateDisplayMeta,
@@ -713,17 +715,18 @@ function moneyControl({ id = "", name = "", pence = 0, value, extra = "", requir
 }
 
 function lineRow({ edit, id, title, detail, detail2, amount, tickAction, ticked, tickLabel, tickId, removeAction, removeLabel = "Delete" }) {
+  const doneClass = tickAction && ticked ? " line-done" : "";
   const inner = `${tickAction ? `<button class="tick${ticked ? " on" : ""}" type="button" data-action="${tickAction}" data-id="${esc(tickId || id)}" aria-pressed="${ticked ? "true" : "false"}" aria-label="${esc(tickLabel || (ticked ? "Done" : "Not done"))}"><span class="tick-box" aria-hidden="true">${ticked ? "✓" : ""}</span></button>` : ""}
     <button class="line-main" type="button" data-action="${edit}" data-id="${esc(id)}">
       <span class="line-copy"><strong>${esc(title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}${detail2 ? `<small>${esc(detail2)}</small>` : ""}</span>
       <span class="line-amount">${amount}</span>
     </button>`;
-  if (!removeAction) return `<article class="line">${inner}</article>`;
+  if (!removeAction) return `<article class="line${doneClass}">${inner}</article>`;
   return `<div class="swipe-row" data-swipe>
     <div class="swipe-row-actions">
       <button class="swipe-delete" type="button" data-action="${removeAction}" data-id="${esc(id)}">${esc(removeLabel)}</button>
     </div>
-    <article class="line swipe-row-front">${inner}</article>
+    <article class="line swipe-row-front${doneClass}">${inner}</article>
   </div>`;
 }
 
@@ -2775,11 +2778,15 @@ function openLocalWorkbook() {
       openInventoryItem(itemId || null, "");
     },
     openInventoryConfirmFixture(proposal, said = "") {
+      const row = { ...proposal, said: said || proposal.said || "" };
+      if ((row.pickId === "new" || row.forceNew) && !proposalHadSpokenLocation(row)) {
+        clearResolvedLocationFromProposal(row);
+      }
       inventoryInlineUpdate = {
         phase: "confirm",
         text: said,
         draftText: said,
-        proposal,
+        proposal: row,
         error: "",
       };
       modal = null;
@@ -3034,9 +3041,11 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "add-pending-row") {
     event.preventDefault();
+    const newId = uid();
     applyLocal(() => {
-      addPendingRow(household(), { id: uid(), amountPence: 0, note: "", month: viewMonth });
+      addPendingRow(household(), { id: newId, amountPence: 0, note: "", month: viewMonth });
     });
+    focusPendingAmountInput(newId);
   }
   if (action === "clear-pending") {
     event.preventDefault();
@@ -4231,6 +4240,23 @@ function updatePayslipCategoryEffects(form = document.querySelector("#payslip-fo
       }
     }
     wrap.innerHTML = payslipSignedEffectControl(category, effect);
+  }
+}
+
+function focusPendingAmountInput(pendingId) {
+  const section = document.querySelector('details[data-home-section="pending"]');
+  if (section && !section.open) {
+    section.open = true;
+    writeHomeSectionOpen(window.sessionStorage, "pending", true);
+  }
+  const input = document.querySelector(`input[data-action="pending-amount"][data-id="${CSS.escape(pendingId)}"]`);
+  if (!input) return;
+  const row = input.closest(".swipe-row") || input.closest(".pending-row");
+  if (row) row.scrollIntoView({ block: "center", behavior: "instant" });
+  input.focus({ preventScroll: true });
+  if (typeof input.setSelectionRange === "function") {
+    const len = String(input.value || "").length;
+    input.setSelectionRange(len, len);
   }
 }
 
@@ -5429,6 +5455,10 @@ async function commitInventoryProposalFromSmart(said) {
   proposal.aiProposals = smart.proposals || [proposal];
   finalizeInventoryProposal(proposal, inventory);
   resolveLocationOnProposal(inventory, proposal);
+  if ((proposal.pickId === "new" || proposal.forceNew || proposal.isNew)
+    && !proposalHadSpokenLocation(proposal)) {
+    clearResolvedLocationFromProposal(proposal);
+  }
   polishRulesProposal(proposal, text);
   applyProposalLocationPick(inventory, proposal);
   const learnAlias = proposal.heardItemName && normaliseItemKey(proposal.heardItemName) !== normaliseItemKey(proposal.name) ? proposal.heardItemName : "";
@@ -5501,6 +5531,10 @@ async function proposeInventoryUpdate(text) {
   proposal.aiProposals = smart.proposals || [proposal];
   finalizeInventoryProposal(proposal, inventory);
   resolveLocationOnProposal(inventory, proposal);
+  if ((proposal.pickId === "new" || proposal.forceNew || proposal.isNew)
+    && !proposalHadSpokenLocation(proposal)) {
+    clearResolvedLocationFromProposal(proposal);
+  }
   polishRulesProposal(proposal, said);
   inventoryInlineUpdate = {
     ...inventoryInlineUpdate,
@@ -5723,14 +5757,21 @@ function temporaryLocationFields(item, proposal = {}) {
   }
   const showNewPlace = awayPlaceId === "__new__";
   const showNewBox = awayContainerId === "__new__";
-  return `<fieldset class="inv-manual-loc inv-away-loc"><legend>Temporary location <span class="optional">optional</span></legend>
+  const hasAway = Boolean(
+    (awayContainerId && awayContainerId !== "__new__")
+    || (awayPlaceId && awayPlaceId !== "__new__"),
+  );
+  return `<details class="room-help form-help inv-away-accordion"${hasAway ? " open" : ""}>
+    <summary>Temporary location <span class="optional">optional</span></summary>
+    <div class="inv-away-accordion-body">
     <p class="helper">Somewhere else for now — home location stays the same.</p>
     <label>Box <span class="optional">or container</span>
       <select name="awayContainerId" data-action="inv-away-container">
         <option value="">—</option>
         ${containers.map((c) => {
     const room = c.placeId ? findPlace(inventory, c.placeId)?.name : "";
-    return `<option value="${esc(c.id)}"${awayContainerId === c.id ? " selected" : ""}>${esc(c.name)}${room ? ` · ${esc(room)}` : ""}</option>`;
+    const listLabel = room ? `${c.name} · ${room}` : c.name;
+    return `<option value="${esc(c.id)}"${awayContainerId === c.id ? " selected" : ""} label="${esc(listLabel)}">${esc(c.name)}</option>`;
   }).join("")}
         <option value="__new__"${awayContainerId === "__new__" ? " selected" : ""}>+ New box</option>
       </select>
@@ -5744,7 +5785,8 @@ function temporaryLocationFields(item, proposal = {}) {
       </select>
       <input type="text" name="newAwayPlace" maxlength="80" class="inv-manual-new${showNewPlace ? "" : " inv-is-hidden"}" data-new-for="away-place" placeholder="Room name"${showNewPlace ? "" : " hidden tabindex=\"-1\" aria-hidden=\"true\""} />
     </label>
-  </fieldset>`;
+    </div>
+  </details>`;
 }
 
 function awayLocationChangeFromForm(data) {
@@ -6826,9 +6868,14 @@ function handleInventoryClick(action, target, event) {
     applyPickId(p, inventory);
     const picked = id === "new" ? null : inventoryItem(id);
     if (picked) {
-      if (!p.location) p.location = picked.location;
       if (!p.stockHeard) p.stock = picked.stock;
       p.ambiguous = false;
+      p.location = formatItemLocation(inventory, picked);
+      p.locationRaw = p.location ? `in ${p.location}` : "";
+      resolveLocationOnProposal(inventory, p);
+      applyProposalLocationPick(inventory, p);
+    } else {
+      clearResolvedLocationFromProposal(p);
     }
     const input = document.querySelector('#inv-quick-confirm-form input[name="name"], #inv-update-form input[name="name"]');
     if (input) input.value = p.name;
