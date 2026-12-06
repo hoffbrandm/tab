@@ -1,4 +1,4 @@
-const SHELL_VERSION = 16;
+const SHELL_VERSION = 17;
 const CACHE_SHELL = `tab-shell-v${SHELL_VERSION}`;
 const CACHE_RUNTIME = `tab-runtime-v${SHELL_VERSION}`;
 

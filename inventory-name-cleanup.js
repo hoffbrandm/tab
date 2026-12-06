@@ -4,8 +4,11 @@
 
 import { formatDisplayName, normalise, tokens } from "./inventory-text.js";
 
-const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, dozen: 12 };
-const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|dozen)";
+const NUM_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, dozen: 12,
+};
+const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen)";
 
 /** Left behind when a stock phrase is stripped without its object pronoun. */
 const ORPHAN_OBJECT_PRONOUN = /\s+(?:of\s+)?(?:them|those|these|'em|it)\s*$/gi;
@@ -57,6 +60,55 @@ function parseCountToken(raw) {
   return NUM_WORDS[t] ?? null;
 }
 
+/** Leading token is a size/model code (M4, 12V, 2.5mm), not a spoken quantity. */
+function leadingTokenIsProductSpec(token) {
+  const t = String(token || "").toLowerCase().replace(/\s+/g, "");
+  if (/^\d+v$/.test(t)) return true;
+  if (/^\d+a$/.test(t)) return true;
+  if (/^m\d+$/.test(t)) return true;
+  if (/^cat\d/.test(t)) return true;
+  if (/^\d+(\.\d+)?mm$/.test(t)) return true;
+  if (/^2\.5mm$/.test(t)) return true;
+  if (/^rj\d+/.test(t)) return true;
+  return false;
+}
+
+/**
+ * Pull a standalone count off an item phrase without stealing model numbers (M4, 13A, Cat6, 12V).
+ */
+export function peelStandaloneQuantityFromItemName(name) {
+  let text = String(name || "").replace(/\s+/g, " ").trim();
+  if (!text) return { count: null, name: "" };
+
+  let m = text.match(/^(.+?)\s+x\s*(\d+)$/i);
+  if (m) {
+    const peeled = formatDisplayName(m[1]);
+    if (peeled) return { count: Number(m[2]), name: peeled };
+  }
+  m = text.match(/^(\d+)\s*x\s+(.+)$/i);
+  if (m) return { count: Number(m[1]), name: formatDisplayName(m[2]) };
+
+  const lead = splitLeadingQuantityFromName(text);
+  if (lead.count != null) {
+    const leadToken = text.match(new RegExp(`^(${NUM})\\s+`, "i"))?.[1];
+    if (leadToken && !leadingTokenIsProductSpec(leadToken)) {
+      const peeled = formatDisplayName(lead.name);
+      if (peeled) return { count: lead.count, name: peeled };
+    }
+  }
+
+  m = text.match(new RegExp(`^(.*?)\\s+(${NUM})$`, "i"));
+  if (m) {
+    const token = m[2];
+    if (parseCountToken(token) != null && !/\b(?:mm|cat\d|m\d)\b/i.test(m[1])) {
+      const peeled = formatDisplayName(m[1]);
+      if (peeled) return { count: parseCountToken(token), name: peeled };
+    }
+  }
+
+  return { count: null, name: text };
+}
+
 /** Split a leading quantity from an item phrase ("2 RJ45 plugs" → 2, "RJ45 plugs"). */
 export function splitLeadingQuantityFromName(name) {
   const raw = String(name || "").trim();
@@ -78,10 +130,9 @@ export function normalizeProposalQuantityAndName(proposal, said = "") {
     if (count == null) count = extractQuantityCount(src);
   }
   let name = proposal.name || proposal.itemText || "";
-  const split = splitLeadingQuantityFromName(name);
-  if (split.count != null && count == null) count = split.count;
-  if (split.name) name = split.name;
-  name = stripQuantityPhrasesFromName(name);
+  const peeled = peelStandaloneQuantityFromItemName(name);
+  if (peeled.count != null && count == null) count = peeled.count;
+  name = stripQuantityPhrasesFromName(peeled.name || name);
   if (name) proposal.name = name;
   if (count != null) proposal.count = count;
   return proposal;
@@ -100,6 +151,14 @@ export function extractQuantityCount(text) {
   if (mWe) return parseCountToken(mWe[1]);
   const m4 = t.match(new RegExp(`\\b(${NUM})\\s+of\\s+(?:them|those|these|'em|it)\\b`));
   if (m4) return parseCountToken(m4[1]);
+  const mx = t.match(/\bx\s*(\d+)\b/);
+  if (mx) return Number(mx[1]);
+  const mX = t.match(/\b(\d+)\s*x\b/);
+  if (mX) return Number(mX[1]);
+  const mLead = t.match(new RegExp(`^(${NUM})\\s+[a-z]`));
+  if (mLead && !leadingTokenIsProductSpec(mLead[1])) return parseCountToken(mLead[1]);
+  const mTrail = t.match(new RegExp(`\\s(${NUM})\\s+(?:in|into|inside|on|onto|under|at)\\s+`));
+  if (mTrail) return parseCountToken(mTrail[1]);
   const mOne = t.match(/\bone of them\b/);
   if (mOne) return 1;
   if (/\ba couple(?:\s+of\s+(?:them|those|these|'em|it))?\b/.test(t)) return 2;

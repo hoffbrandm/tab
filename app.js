@@ -4625,11 +4625,7 @@ function inventoryPlacePickMarkup(p) {
 }
 
 function inventoryWhereConfirmFields(p) {
-  const picks = inventoryContainerPickMarkup(p) + inventoryPlacePickMarkup(p);
-  return `<div class="inv-where-confirm">
-    ${inventoryRoomBoxFields(null, p)}
-    ${picks ? `<div class="inv-where-picks">${picks}</div>` : ""}
-  </div>`;
+  return `<div class="inv-where-confirm">${inventoryRoomBoxFields(null, p)}</div>`;
 }
 
 function inventoryItemPickMarkup(p) {
