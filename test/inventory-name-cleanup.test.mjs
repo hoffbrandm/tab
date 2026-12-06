@@ -143,6 +143,36 @@ test("strip trailing object pronouns in varied order", () => {
   assert.equal(stripQuantityPhrasesFromName("Hooks of 'em"), "Hooks");
 });
 
+test("buildRulesAddProposal: kitchen cabinet feet 12 in wheels box in workshop", () => {
+  const inv = inventoryFixtureElectrical();
+  inv.places.push({ id: "p-work", name: "Workshop", createdAt: at, updatedAt: at });
+  inv.containers.push(
+    {
+      id: "c-wf",
+      name: "Wheels and feet box",
+      placeId: "p-work",
+      needsPlace: false,
+      createdAt: at,
+      updatedAt: at,
+    },
+    {
+      id: "c-eth",
+      name: "Ethernet box",
+      placeId: "p-wi",
+      needsPlace: false,
+      createdAt: at,
+      updatedAt: at,
+    },
+  );
+  inv.places.push({ id: "p-wi", name: "Walk-in", createdAt: at, updatedAt: at });
+  syncItemLocationFields(inv);
+  const said = "Kitchen cabinet feet 12 in the wheels and feet box in the Workshop";
+  const p = buildRulesAddProposal(said, inv);
+  assert.equal(p.name, "Kitchen cabinet feet");
+  assert.equal(p.count, 12);
+  assert.equal(p.showContainerPicker, false);
+});
+
 test("applyUpdate persists count on new item", () => {
   const inv = emptyInventory();
   const { item } = applyUpdate(inv, {

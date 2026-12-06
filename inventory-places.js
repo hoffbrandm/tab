@@ -631,12 +631,13 @@ export function resolveLocationOnProposal(inventory, proposal) {
     proposal.containerText = parts.containerName;
     proposal.placeText = parts.placeName;
   }
+  const boxRankText = parts.containerName || parts.legacy || "";
   parts = sanitiseLocationParts(parts, inventory);
   proposal.containerText = parts.containerName;
   proposal.placeText = parts.placeName;
   proposal.needsPlace = parts.needsPlace && !parts.placeName;
 
-  const ranked = parts.containerName ? rankContainers(parts.containerName, inventory) : [];
+  const ranked = boxRankText ? rankContainers(boxRankText, inventory) : [];
   proposal.containerCandidates = ranked.map((row) => ({
     id: row.item.id,
     name: row.item.name,
@@ -655,17 +656,23 @@ export function resolveLocationOnProposal(inventory, proposal) {
   let containerId = null;
   let pickPlace = "";
   let placeId = null;
-  if (ranked[0]?.score >= 0.78 && !proposal.forceNewContainer) {
-    pickContainer = ranked[0].item.id;
-    containerId = ranked[0].item.id;
-    const matched = findContainer(inventory, containerId);
-    if (matched?.placeId) {
-      placeId = matched.placeId;
-      proposal.placeText = findPlace(inventory, placeId)?.name || proposal.placeText;
-      proposal.needsPlace = false;
-      pickPlace = placeId;
+  const spokenBoxNorm = normalise(parts.containerName || boxRankText || "");
+  if (ranked[0] && spokenBoxNorm && !proposal.forceNewContainer) {
+    const topNorm = normalise(ranked[0].item.name);
+    const confident = ranked[0].score >= 0.95 || spokenBoxNorm === topNorm;
+    if (ranked[0].score >= 0.78 && confident) {
+      pickContainer = ranked[0].item.id;
+      containerId = ranked[0].item.id;
+      const matched = findContainer(inventory, containerId);
+      if (matched?.placeId) {
+        placeId = matched.placeId;
+        proposal.placeText = findPlace(inventory, placeId)?.name || proposal.placeText;
+        proposal.needsPlace = false;
+        pickPlace = placeId;
+      }
     }
-  } else if (parts.containerName) pickContainer = "new";
+  }
+  if (!containerId && parts.containerName) pickContainer = "new";
 
   if (parts.placeName && placeRanked[0]?.score >= 0.88) {
     pickPlace = placeRanked[0].item.id;
@@ -680,10 +687,9 @@ export function resolveLocationOnProposal(inventory, proposal) {
   proposal.containerId = containerId;
   proposal.placeId = placeId;
 
-  const containerResolved = pickContainer !== "new" && Boolean(containerId);
   const placeResolved = Boolean(placeId);
-  proposal.showContainerPicker = Boolean(parts.containerName) && !containerResolved;
-  proposal.showPlacePicker = Boolean(proposal.needsPlace || parts.placeName) && !placeResolved;
+  proposal.showContainerPicker = false;
+  proposal.showPlacePicker = false;
 
   if (containerId) {
     const c = findContainer(inventory, containerId);
