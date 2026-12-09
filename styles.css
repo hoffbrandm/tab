@@ -3007,3 +3007,69 @@ button.inv-item-row.line-main .line-amount {
     color: var(--segment-selected-fg);
   }
 }
+
+/* ------------------------------------------------------------------
+   Text boxes never spill (HA-73). An implicit `auto` grid column sized
+   itself to the widest control's min-content (iOS month/date inputs and
+   fieldsets have a wide one), so every field in the sheet grew past the
+   right edge. Columns are pinned to the sheet's width, every control is
+   capped at its container, and the focus ring sits inside the box so a
+   scroll container cannot clip it into a half-ring off the edge.
+   ------------------------------------------------------------------ */
+input, select, textarea { box-sizing: border-box; max-width: 100%; }
+input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-width: 0; }
+input[type="month"], input[type="date"], input[type="time"], input[type="number"] { min-width: 11ch; }
+fieldset { min-width: 0; min-inline-size: 0; max-width: 100%; }
+label { min-width: 0; max-width: 100%; }
+.modal .sheet-scroll,
+.modal form:not([data-sheet-enhanced]),
+.inv-inline-confirm .sheet-scroll { grid-template-columns: minmax(0, 1fr); }
+.modal .sheet-scroll > *,
+.modal form > *:not(.sheet-save-bar),
+.inv-inline-confirm .sheet-scroll > * { min-width: 0; max-width: 100%; }
+.modal { max-width: 100vw; }
+/* iOS draws date/month/time inputs with their own chrome: taller than a text
+   field, value centred and top-heavy, and a min-width wider than a phone
+   column. Flatten them to look and size like every other box. */
+input[type="date"], input[type="month"], input[type="time"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  min-height: 51px;
+  line-height: normal;
+  text-align: left;
+}
+input::-webkit-date-and-time-value { text-align: left; margin: 0; min-height: 1.4em; }
+input::-webkit-datetime-edit { padding: 0; }
+input:focus, select:focus, textarea:focus { outline-offset: -2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: -2px; }
+.money-input:focus-within { outline-offset: -2px; }
+.money-input input:focus, .money-input input:focus-visible { outline: none; }
+/* Rows that put a control beside text must let the control shrink. */
+.inv-browse-top, .inv-browse-field, .inv-scan-count, .split-shares-row,
+.inv-loc-box-row, .inv-unplaced-row, .pending-row, .home-add-card { min-width: 0; }
+.inv-browse-field { flex: 1 1 auto; }
+
+/* Noir (forced-dark on the light page): secondary buttons kept their light
+   fill under light text, so Discard, Cancel, Scan photo and the like vanished,
+   and the sheet's save bar faded to white. */
+@media (prefers-color-scheme: light) {
+  html.matthew-noir-root .secondary,
+  html.matthew-noir-root button.secondary,
+  html.matthew-noir-root .modal button.secondary,
+  html.matthew-noir-root .modal .inv-loc-btn.secondary {
+    background: var(--surface-raised);
+    color: var(--ink);
+    border-color: var(--field-border);
+  }
+  html.matthew-noir-root .modal .sheet-save-bar,
+  html.matthew-noir-root .inv-inline-confirm .sheet-save-bar {
+    background: linear-gradient(180deg, rgba(26, 30, 28, 0.92) 0%, var(--card) 32%);
+  }
+  html.matthew-noir-root .modal .primary,
+  html.matthew-noir-root .modal .primary.wide {
+    background: var(--emphasis-bg);
+    color: var(--emphasis-fg);
+  }
+  html.matthew-noir-root .inv-scan-step { background: var(--surface-raised); color: var(--ink); border-color: var(--field-border); }
+}
