@@ -3050,6 +3050,71 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .inv-loc-box-row, .inv-unplaced-row, .pending-row, .home-add-card { min-width: 0; }
 .inv-browse-field { flex: 1 1 auto; }
 
+/* ------------------------------------------------------------------
+   Save and Discard side by side at the foot of every sheet, no X up top.
+   ------------------------------------------------------------------ */
+.modal-head { justify-content: flex-start; }
+.sheet-save-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+}
+.sheet-save-pair > button { width: 100%; margin: 0; min-height: 51px; }
+.sheet-save-bar .sheet-save-pair .primary.wide { width: 100%; }
+.sheet-save-bar > .secondary.wide,
+.sheet-save-bar > .sheet-close-only { width: 100%; margin: 0; min-height: 48px; }
+
+/* Back from an item sheet: the row you edited glows once so you can find it. */
+@keyframes inv-row-flash { 0% { box-shadow: 0 0 0 3px var(--focus-ring); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.inv-row-flash { animation: inv-row-flash 1.5s ease-out; border-radius: 12px; }
+.inv-results-add { margin-top: 6px; }
+
+/* Check scan results: a small photo that scrolls away with the list, and
+   each found item gets a roomy card. Add sits in the bar, always in view. */
+.inv-scan-review-sheet .sheet-header { display: none; }
+.inv-scan-summary { display: flex; gap: 12px; align-items: flex-start; }
+.inv-scan-summary .helper { margin: 0; flex: 1 1 auto; min-width: 0; }
+.inv-scan-thumb-btn { flex: none; padding: 0; border: 0; background: none; border-radius: 12px; }
+.inv-scan-summary .inv-scan-thumb { width: 72px; height: 72px; object-fit: cover; margin: 0; }
+.inv-scan-summary--big { flex-direction: column; }
+.inv-scan-summary--big .inv-scan-thumb { width: 100%; height: auto; max-height: 52dvh; object-fit: contain; }
+.inv-scan-review-list { gap: 16px; }
+.inv-scan-review-row { padding: 14px; gap: 12px; background: var(--card); }
+.inv-scan-review-row label { margin: 0; gap: 6px; }
+.inv-scan-row-head { display: flex; gap: 12px; align-items: flex-end; }
+.inv-scan-row-head .inv-scan-name { flex: 1 1 auto; min-width: 0; }
+.inv-scan-include { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 51px; }
+.inv-scan-include input { width: 26px; height: 26px; min-height: 0; margin: 0; accent-color: var(--green); }
+.inv-scan-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: end; }
+.inv-scan-count { display: flex; margin-top: 0; gap: 6px; width: 100%; }
+.inv-scan-count .inv-scan-count-input { flex: 1 1 auto; width: auto; min-width: 0; padding: 0 4px; min-height: 51px; }
+.inv-scan-count .inv-scan-step { flex: none; min-width: 40px; min-height: 51px; padding: 0; }
+.inv-scan-row-off { opacity: 0.5; }
+.inv-scan-row-off .inv-scan-include { opacity: 1; }
+.inv-scan-review-row .inv-suggest-wrap { position: relative; }
+.inv-scan-origin { display: flex; gap: 10px; align-items: center; margin: 8px 0 0; }
+.inv-scan-origin figcaption { margin: 0; }
+.inv-scan-review-row label { display: block; }
+.inv-scan-review-row label > input { margin-top: 7px; }
+.inv-scan-review-row .inv-scan-count { margin-top: 7px; }
+.inv-scan-row-head .inv-scan-include { align-self: flex-end; }
+.inv-scan-conf, .inv-scan-match { margin: 0; }
+.inv-scan-count-input::-webkit-inner-spin-button,
+.inv-scan-count-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.inv-scan-count-input { -moz-appearance: textfield; appearance: textfield; }
+#modal-title:focus { outline: none; }
+
+/* Inventory: the two ways to add sit together under the box; settings and
+   the insurance report move to the foot, out of the way of the list. */
+.inv-quick-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 14px; }
+.inv-quick-actions > button { min-height: 46px; width: 100%; margin: 0; }
+.inv-foot { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+.inv-foot-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0; }
+.inv-foot .inv-smart { margin-top: 4px; }
+.inv-tobuy-group { margin: 16px 0 4px; font-size: 0.95rem; }
+.inv-tobuy-note { margin: 0 0 6px; }
+
 /* Noir (forced-dark on the light page): secondary buttons kept their light
    fill under light text, so Discard, Cancel, Scan photo and the like vanished,
    and the sheet's save bar faded to white. */

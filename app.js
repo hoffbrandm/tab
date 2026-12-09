@@ -114,7 +114,7 @@ import {
   shouldShowSafariHomeHint,
 } from "./session.js";
 import { emptyStore, parseStore } from "./store.js";
-import { enhanceAllSheetSaves } from "./modal-sticky-save.js";
+import { enhanceAllSheetSaves } from "./sheet-save.js";
 import { lockBodyScroll, unlockBodyScroll } from "./sheet-body-lock.js";
 import { SWIPE_DELETE_WIDTH, swipeAxis, swipeOffset, swipeShouldOpen } from "./swipe-row.js";
 import {
@@ -172,6 +172,7 @@ import {
   inventoryValueTotals,
   shoppingList,
   splitSearchResults,
+  strongNameMatchIds,
   STOCK_LABELS,
   STOCK_LEVELS,
   suggestItemNames,
@@ -182,7 +183,9 @@ import { createInventoryStore, createMemoryInventoryStore } from "./inventory-st
 import {
   compressImageFile,
   compressImageForScan,
+  compressScanThumb,
   emptyMediaStore,
+  INVENTORY_SCANS_FILENAME,
   mediaDataUrl,
 } from "./inventory-media.js";
 import { createMediaStore, createMemoryMediaStore } from "./inventory-media-store.js";
@@ -219,8 +222,9 @@ import {
   parseScanCorrectionInName,
   rowsFromFormData,
   scanNameParseHint,
+  splitScanLocationGuess,
   validatePhotoScanPayload,
-} from "./inventory-photo-scan.js";
+} from "./inventory-scan-review.js";
 import { inventoryClickRoutedGlobally } from "./inventory-ui-actions.js";
 import {
   buildRulesAddProposal,
@@ -264,11 +268,32 @@ let inventoryState = { name: "idle" };
 let inventoryClient = null;
 let inventoryMedia = emptyMediaStore();
 let mediaClient = null;
+/** Photo-scan thumbnails: inventory-scans.json, separate from items and item photos. */
+let scanMedia = emptyMediaStore();
+let scanMediaClient = null;
 let mediaSync = { name: "saved" };
 let invSync = { name: "saved" };
 let invGeneration = 0;
-let inventoryView = "items";
-let inventoryBrowse = { filter: "" };
+// The list view and its filter outlive a sheet, a re-render and an app
+// switch: editing an item and coming back used to drop you on Everything.
+const INV_VIEW_KEY = "tab.inventory.view.v1";
+function readInventoryViewState() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(INV_VIEW_KEY) || "{}");
+    return {
+      view: raw.view === "shop" ? "shop" : "items",
+      filter: typeof raw.filter === "string" ? raw.filter.slice(0, 120) : "",
+    };
+  } catch { return { view: "items", filter: "" }; }
+}
+function writeInventoryViewState() {
+  try { sessionStorage.setItem(INV_VIEW_KEY, JSON.stringify({ view: inventoryView, filter: inventoryBrowse.filter || "" })); } catch { /* private mode */ }
+}
+const savedInventoryView = readInventoryViewState();
+let inventoryView = savedInventoryView.view;
+let inventoryBrowse = { filter: savedInventoryView.filter };
+/** Where to put you back after an item sheet closes: that row, where it was. */
+let inventoryReturnTo = null;
 let inventoryDupUi = { open: false, scrollY: 0 };
 let inventoryPriceBusy = false;
 let invRowPhotoTargetId = null;
@@ -304,6 +329,11 @@ const inventoryQueue = createPersistQueue({
 const mediaQueue = createPersistQueue({
   persist: () => persistMedia(),
   debounceMs: 400,
+});
+
+const scanMediaQueue = createPersistQueue({
+  persist: () => persistScanMedia(),
+  debounceMs: 600,
 });
 
 function parseHash() {
@@ -408,6 +438,7 @@ function openWithToken(token, login = "") {
   gist = createGistStore({ token });
   inventoryClient = createInventoryStore({ token });
   mediaClient = createMediaStore({ token });
+  scanMediaClient = createMediaStore({ token, filename: INVENTORY_SCANS_FILENAME });
   session = { login, token };
 }
 
@@ -516,7 +547,9 @@ function render() {
   else if (boot.name === "signed-out") app.innerHTML = signInScreen();
   else app.innerHTML = readyScreen();
   document.body.classList.toggle("inventory-screen", boot.name === "ready" && screen.name === "inventory");
+  if (boot.name === "ready" && screen.name === "inventory") writeInventoryViewState();
   renderModal();
+  if (!modal && inventoryReturnTo && boot.name === "ready" && screen.name === "inventory") returnToInventoryRow();
   if (boot.name === "ready" && screen.name === "inventory" && inventoryReady()) maybeLoadSemantic();
   requestAnimationFrame(() => {
     enhanceAllSheetSaves();
@@ -1840,7 +1873,12 @@ function renderModal({ focus: shouldFocus = true } = {}) {
   layer.className = "modal-layer";
   layer.innerHTML = `<div class="scrim" data-action="close-modal"></div><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">${modalMarkup()}</section>`;
   root.append(layer);
-  const focus = layer.querySelector("input:not(.visually-hidden):not([type=hidden]):not([type=checkbox]):not([type=radio]), select, button");
+  // Focus the sheet's title, not its first box: the X used to take focus
+  // first, and a text box taking it instead throws the iPhone keyboard up
+  // over every sheet the moment it opens.
+  const title = layer.querySelector("#modal-title");
+  if (title) title.setAttribute("tabindex", "-1");
+  const focus = title || layer.querySelector("button");
   requestAnimationFrame(() => {
     enhanceAllSheetSaves();
     if (shouldFocus) focus?.focus();
@@ -1897,7 +1935,9 @@ function modalMarkup() {
  * monthly" — which is a line of furniture per modal saying nothing.
  */
 function modalHead(title) {
-  return `<div class="modal-head"><h2 id="modal-title">${esc(title)}</h2><button type="button" class="close" data-action="close-modal" aria-label="Close">×</button></div>`;
+  // No X in the corner: every sheet ends in Save and Discard side by side (or
+  // Close when there is nothing to save), so there is one way out, at the foot.
+  return `<div class="modal-head"><h2 id="modal-title">${esc(title)}</h2></div>`;
 }
 
 /**
@@ -2715,6 +2755,25 @@ function testMediaSeed() {
   return undefined;
 }
 
+function testScanMediaSeed() {
+  try {
+    const raw = sessionStorage.getItem("tab.test.inventory-scans");
+    if (raw) return JSON.parse(raw);
+  } catch { /* ignore */ }
+  return undefined;
+}
+
+function scanThumbSrc(id) {
+  if (!id) return "";
+  const blob = scanMedia.blobs?.[id];
+  return blob ? mediaDataUrl(blob) : "";
+}
+
+/** The picture to show for an item: its own photo, else the scan it came from. */
+function inventoryItemPictureSrc(item) {
+  return inventoryMediaThumbSrc(item?.photoId) || scanThumbSrc(item?.scanPhotoId);
+}
+
 function inventoryMediaThumbSrc(photoId) {
   if (!photoId) return "";
   const blob = inventoryMedia.blobs?.[photoId];
@@ -2738,6 +2797,7 @@ function openLocalWorkbook() {
   gistId = "local";
   inventoryClient = createMemoryInventoryStore(testInventorySeed());
   mediaClient = createMemoryMediaStore(testMediaSeed());
+  scanMediaClient = createMemoryMediaStore(testScanMediaSeed());
   loadInventory();
   boot = { name: "ready" };
   sync = { name: "local" };
@@ -2750,6 +2810,7 @@ function openLocalWorkbook() {
     modalOpen: () => document.body.classList.contains("modal-open"),
     store: () => JSON.parse(JSON.stringify(store)),
     household: () => JSON.parse(JSON.stringify(household())),
+    scanMedia: () => JSON.parse(JSON.stringify(scanMedia)),
     inventory: () => JSON.parse(JSON.stringify({
       items: inventory.items,
       places: inventory.places || [],
@@ -2795,9 +2856,11 @@ function openLocalWorkbook() {
     openPhotoScanReviewFixture(itemRows, previewDataUrl = "") {
       const payload = validatePhotoScanPayload({ items: itemRows });
       if (!payload) throw new Error("Invalid photo scan fixture.");
+      const m = /^data:(image\/(?:jpeg|webp));base64,(.+)$/.exec(previewDataUrl || "");
       modal = {
         kind: "inv-photo-scan-review",
         previewSrc: previewDataUrl || "",
+        scanThumb: m ? { id: `sc-test-${Date.now().toString(36)}`, mime: m[1], data: m[2], w: null, h: null } : null,
         rows: buildScanReviewRows(inventory, payload),
       };
       renderModal();
@@ -2819,6 +2882,8 @@ function signOut() {
   inventoryState = { name: "idle" };
   inventoryClient = null;
   mediaClient = null;
+  scanMediaClient = null;
+  scanMedia = emptyMediaStore();
   inventoryMedia = emptyMediaStore();
   inventorySearch = { text: "", found: null };
   boot = { name: "signed-out" };
@@ -3295,6 +3360,14 @@ document.addEventListener("change", async (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.name?.startsWith("scanInclude_") && modal?.kind === "inv-photo-scan-review") {
+    const form = event.target.closest("form");
+    const n = form ? form.querySelectorAll('input[name^="scanInclude_"]:checked').length : 0;
+    const btn = form?.querySelector("[data-scan-add-label]");
+    if (btn) btn.textContent = n === 1 ? "Add 1 item" : `Add ${n} items`;
+    event.target.closest(".inv-scan-review-row")?.classList.toggle("inv-scan-row-off", !event.target.checked);
+    return;
+  }
   if (event.target.dataset?.action === "inv-browser-mic-toggle") {
     try {
       localStorage.setItem(INV_BROWSER_MIC_KEY, event.target.checked ? "1" : "0");
@@ -4374,6 +4447,9 @@ async function loadInventory() {
     inventoryState = { name: "ready" };
     if (JSON.stringify(inventory) !== before) inventoryQueue.schedule();
     await loadMedia();
+    loadScanMedia().then(() => {
+      if (Object.keys(scanMedia.blobs || {}).length && boot.name === "ready" && screen.name === "inventory" && !modal) render();
+    });
     cacheOfflineInventorySnapshot();
   } catch (error) {
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
@@ -4398,6 +4474,19 @@ async function loadMedia() {
   } catch {
     mediaSync = { name: "error", message: "Photos could not be refreshed." };
   }
+}
+
+async function loadScanMedia() {
+  if (!scanMediaClient || !gistId) return;
+  try {
+    const { media } = await scanMediaClient.read(gistId);
+    scanMedia = media;
+  } catch { /* scan photos are a nicety; the list still opens */ }
+}
+
+async function persistScanMedia() {
+  if (!scanMediaClient || !gistId || !inventoryReady()) return;
+  scanMedia = await scanMediaClient.write(scanMedia, gistId);
 }
 
 async function persistMedia() {
@@ -4557,8 +4646,10 @@ function inventoryUnifiedSection() {
     <div id="inv-results" aria-live="polite">${inventoryResultsMarkup()}</div>
     <div id="inv-unified-preview">${s.phase === "preview" && s.proposal ? inventoryAddPreviewMarkup(s) : ""}</div>
     <div id="inv-unified-confirm">${s.phase === "confirm" && s.proposal ? inventoryInlineConfirmMarkup(s) : ""}</div>
-    <p class="helper inv-manual-add"><button class="text-button" type="button" data-action="inv-add">Add manually with the full form</button></p>
-    <p class="helper inv-manual-add"><button class="text-button inv-settings-inline" type="button" data-action="inv-ai-settings">Smart understanding</button></p>
+    <div class="inv-quick-actions">
+      <button type="button" class="secondary inv-scan-btn" data-action="inv-photo-scan-pick">Scan photo</button>
+      <button type="button" class="secondary inv-manual-add" data-action="inv-add">Add manually</button>
+    </div>
   </section>`;
   return top;
 }
@@ -4737,8 +4828,6 @@ function inventoryScreen() {
       ${offlineNote}
       ${inventoryUnifiedSection()}
       ${inventoryNearDupSection()}
-      ${inventoryPhotoScanEntryMarkup()}
-      ${inventoryValueSummaryMarkup()}
       <div class="inv-switch" role="tablist">
         <button type="button" role="tab" class="${inventoryView === "items" ? "on" : ""}" aria-selected="${inventoryView === "items"}" data-action="inv-view" data-id="items">Everything${count ? ` (${count})` : ""}</button>
         <button type="button" role="tab" class="${inventoryView === "shop" ? "on" : ""}" aria-selected="${inventoryView === "shop"}" data-action="inv-view" data-id="shop">To buy${toBuy.length ? ` (${toBuy.length})` : ""}</button>
@@ -4746,7 +4835,10 @@ function inventoryScreen() {
       ${inventoryView === "shop" ? shoppingMarkup(toBuy) : itemsMarkup()}
       <input type="file" id="inv-row-photo-file" class="visually-hidden" accept="image/*" capture="environment" data-action="inv-row-photo-file" tabindex="-1" aria-hidden="true" />
       <input type="file" id="inv-photo-scan-file" class="visually-hidden" accept="image/*" capture="environment" data-action="inv-photo-scan-file" tabindex="-1" aria-hidden="true" />
-      <p class="helper inv-smart" data-smart-state>${smartLine()}</p>`;
+      <footer class="inv-foot">
+        ${inventoryValueSummaryMarkup()}
+        <p class="helper inv-smart" data-smart-state>${smartLine()}</p>
+      </footer>`;
   }
   return shell({
     title: "Inventory.",
@@ -4946,79 +5038,103 @@ function inventoryPhotoScanBusyForm() {
 function inventoryPhotoScanReviewForm() {
   const rows = modal.rows || [];
   const src = modal.previewSrc || "";
-  const places = knownLocations(inventory);
   const rowMarkup = rows.map((row) => {
-    const conf = row.confidence != null ? `Model confidence ${Math.round(row.confidence * 100)}%` : "";
-    const locValue = row.locationGuess || "";
+    const key = esc(row.key);
+    const conf = row.confidence != null ? `${Math.round(row.confidence * 100)}% sure` : "";
     const matchHint = row.existingId
       ? (row.fuzzyOnly || row.mode === "new"
-        ? `<p class="helper inv-scan-match">Looks like <strong>${esc(row.existingName)}</strong> — fix the name above or add to that item below.</p>`
-        : `<p class="helper inv-scan-match">Same name as <strong>${esc(row.existingName)}</strong> in your list.</p>`)
+        ? `<p class="helper inv-scan-match">Looks like <strong>${esc(row.existingName)}</strong> — fix the name or add to that item below.</p>`
+        : `<p class="helper inv-scan-match">Already on your list as <strong>${esc(row.existingName)}</strong>.</p>`)
       : "";
     const modeField = row.existingId
       ? `<fieldset class="inv-scan-mode">
           <legend>In your list?</legend>
-          <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="new" ${row.mode === "new" ? "checked" : ""} />
+          <label class="check-row"><input type="radio" name="scanMode_${key}" value="new" ${row.mode === "new" ? "checked" : ""} />
           <span>Save as new item</span></label>
-          <label class="check-row"><input type="radio" name="scanMode_${esc(row.key)}" value="existing" ${row.mode === "existing" ? "checked" : ""} />
+          <label class="check-row"><input type="radio" name="scanMode_${key}" value="existing" ${row.mode === "existing" ? "checked" : ""} />
           <span>Add to ${esc(row.existingName)} (+count)</span></label>
         </fieldset>`
-      : `<input type="hidden" name="scanMode_${esc(row.key)}" value="new" />`;
-    return `<article class="inv-scan-review-row" data-scan-row="${esc(row.key)}">
-      <label class="check-row inv-scan-include"><input type="checkbox" name="scanInclude_${esc(row.key)}" ${row.include ? "checked" : ""} />
-      <span>Include</span></label>
-      <label>Item name <span class="optional">type or model only</span>
-        <input name="scanName_${esc(row.key)}" data-scan-name="${esc(row.key)}" value="${esc(row.name)}" maxlength="80" autocomplete="off" autocapitalize="words" enterkeyhint="next" />
-      </label>
-      <p class="helper inv-scan-parse-hint" data-scan-parse-hint="${esc(row.key)}" hidden></p>
-      <label>How many <span class="optional">estimate</span>
-        <span class="inv-scan-count">
-          <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${esc(row.key)}" data-extra="-1" aria-label="Fewer">−</button>
-          <input type="number" class="inv-scan-count-input" name="scanCount_${esc(row.key)}" min="1" max="9999" value="${esc(String(row.count))}" inputmode="numeric" />
-          <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${esc(row.key)}" data-extra="1" aria-label="More">+</button>
-        </span>
-      </label>
-      <label>Size or amount <span class="optional">optional, with unit</span>
-        <input name="scanAmount_${esc(row.key)}" value="${esc(row.amountText || "")}" maxlength="80" placeholder="e.g. 2 L" autocomplete="off" enterkeyhint="next" />
-      </label>
-      <label>Location <span class="optional">optional</span>
-        <input name="scanLocation_${esc(row.key)}" value="${esc(locValue)}" maxlength="120" placeholder="e.g. Garage · toolkit box" list="inv-scan-places" autocomplete="off" enterkeyhint="done" />
-      </label>
+      : `<input type="hidden" name="scanMode_${key}" value="new" />`;
+    return `<article class="inv-scan-review-row" data-scan-row="${key}" data-inv-suggest-scope>
+      <div class="inv-scan-row-head">
+        <label class="inv-scan-include" title="Include this item"><input type="checkbox" name="scanInclude_${key}" ${row.include ? "checked" : ""} aria-label="Include ${esc(row.name)}" /></label>
+        <label class="inv-scan-name">Item
+          <input name="scanName_${key}" data-scan-name="${key}" value="${esc(row.name)}" maxlength="80" autocomplete="off" autocapitalize="words" enterkeyhint="next" />
+        </label>
+      </div>
+      <p class="helper inv-scan-parse-hint" data-scan-parse-hint="${key}" hidden></p>
+      <div class="inv-scan-pair">
+        <label>How many
+          <span class="inv-scan-count">
+            <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${key}" data-extra="-1" aria-label="Fewer">−</button>
+            <input type="number" class="inv-scan-count-input" name="scanCount_${key}" min="1" max="9999" value="${esc(String(row.count))}" inputmode="numeric" />
+            <button type="button" class="inv-scan-step" data-action="inv-scan-count-delta" data-id="${key}" data-extra="1" aria-label="More">+</button>
+          </span>
+        </label>
+        <label>Size <span class="optional">optional</span>
+          <input name="scanAmount_${key}" value="${esc(row.amountText || "")}" maxlength="80" placeholder="e.g. 2 L" autocomplete="off" enterkeyhint="next" />
+        </label>
+      </div>
+      <div class="inv-scan-pair">
+        <label class="inv-suggest-wrap">Room
+          <input type="text" name="scanPlace_${key}" maxlength="80" value="${esc(row.placeName || "")}" placeholder="e.g. Garage" autocomplete="off" autocapitalize="words" enterkeyhint="next" data-inv-suggest="place" />
+          <ul class="inv-suggest-list" data-inv-suggest-list="place" hidden aria-label="Room suggestions"></ul>
+        </label>
+        <label class="inv-suggest-wrap">Box <span class="optional">optional</span>
+          <input type="text" name="scanBox_${key}" maxlength="80" value="${esc(row.containerName || "")}" placeholder="e.g. Red toolbox" autocomplete="off" autocapitalize="words" enterkeyhint="next" data-inv-suggest="container" />
+          <ul class="inv-suggest-list" data-inv-suggest-list="container" hidden aria-label="Box suggestions"></ul>
+        </label>
+      </div>
       <label>Note <span class="optional">optional</span>
-        <input name="scanNote_${esc(row.key)}" value="${esc(row.note || "")}" maxlength="200" placeholder="e.g. spare pack" autocomplete="off" />
+        <input name="scanNote_${key}" value="${esc(row.note || "")}" maxlength="200" placeholder="e.g. spare pack" autocomplete="off" enterkeyhint="done" />
       </label>
-      ${conf ? `<p class="helper">${esc(conf)}</p>` : ""}
+      ${conf ? `<p class="helper inv-scan-conf">Scan was ${esc(conf)} of this one.</p>` : ""}
       ${matchHint}
       ${modeField}
     </article>`;
   }).join("");
+  const n = rows.filter((row) => row.include).length;
+  const addLabel = n === 1 ? "Add 1 item" : `Add ${n} items`;
+  const kept = modal.scanThumb?.data
+    ? "The photo is kept, small, with these items."
+    : "";
   return `<form id="inv-photo-scan-review-form" class="inv-scan-review-sheet" data-sheet-enhanced="1">${modalHead("Check scan results")}
-    <datalist id="inv-scan-places">${places.map((place) => `<option value="${esc(place)}"></option>`).join("")}</datalist>
-    <header class="sheet-header">
-      <p class="helper">Check each row: item name, how many, size, and where. Counts are estimates. The photo is not saved to your gist.</p>
-      ${src ? `<img class="inv-scan-thumb" src="${src}" alt="" width="120" height="120" />` : ""}
-    </header>
-    <div class="sheet-scroll inv-scan-review-list">${rowMarkup || "<p class=\"helper\">Nothing recognised.</p>"}</div>
-    <div class="sheet-save-bar" role="group" aria-label="Confirm scan">
-      <button type="submit" class="primary wide">Confirm</button>
-      <button type="button" class="secondary wide" data-action="close-modal">Cancel</button>
+    <div class="sheet-scroll inv-scan-review-list">
+      <div class="inv-scan-summary">
+        ${src ? `<button type="button" class="inv-scan-thumb-btn" data-action="inv-scan-thumb-toggle" aria-label="Show the photo bigger"><img class="inv-scan-thumb" src="${src}" alt="" width="72" height="72" /></button>` : ""}
+        <p class="helper">${rows.length} found. Counts are estimates — fix anything wrong, untick what you don’t want. ${kept}</p>
+      </div>
+      ${rowMarkup || "<p class=\"helper\">Nothing recognised.</p>"}
+    </div>
+    <div class="sheet-save-bar" role="group" aria-label="Save scan">
+      <div class="sheet-save-pair">
+        <button type="button" class="secondary sheet-discard" data-action="close-modal">Discard</button>
+        <button type="submit" class="primary" data-scan-add-label>${addLabel}</button>
+      </div>
     </div>
   </form>`;
 }
 
 function inventoryRowPhotoViewForm() {
   const item = inventoryItem(modal.itemId);
-  if (!item?.photoId) return "";
-  const src = inventoryMediaThumbSrc(item.photoId);
+  const own = item ? inventoryMediaThumbSrc(item.photoId) : "";
+  const scan = item ? scanThumbSrc(item.scanPhotoId) : "";
+  const src = own || scan;
+  if (!item || !src) return "";
+  const fromScan = !own;
   return `<div id="inv-row-photo-view" class="inv-photo-sheet" data-sheet-enhanced="1">${modalHead(item.name)}
     <div class="sheet-scroll">
       <img class="inv-photo-lightbox" src="${esc(src)}" alt="" width="320" height="320" />
+      ${fromScan ? `<p class="helper">From the photo scan this item was saved from.</p>` : ""}
     </div>
     <div class="sheet-save-bar" role="group" aria-label="Photo actions">
       <div class="confirm-actions">
-        <button type="button" class="secondary" data-action="inv-row-photo-replace" data-id="${esc(item.id)}">Replace</button>
-        <button type="button" class="inv-loc-danger inv-loc-btn inv-loc-btn-sm" data-action="inv-row-photo-remove" data-id="${esc(item.id)}">Remove</button>
+        <button type="button" class="secondary" data-action="inv-row-photo-replace" data-id="${esc(item.id)}">${fromScan ? "Take own photo" : "Replace"}</button>
+        ${fromScan
+    ? `<button type="button" class="secondary" data-action="close-modal">Close</button>`
+    : `<button type="button" class="inv-loc-danger inv-loc-btn inv-loc-btn-sm" data-action="inv-row-photo-remove" data-id="${esc(item.id)}">Remove</button>`}
       </div>
+      ${fromScan ? "" : `<button type="button" class="secondary sheet-close-only" data-action="close-modal">Close</button>`}
     </div>
   </div>`;
 }
@@ -5123,7 +5239,7 @@ function inventoryItemRow(item) {
   const estimateTag = est?.amount_gbp
     ? `<span class="inv-badge inv-badge-estimate" title="${esc(formatEstimateDetail(est))}">${esc(formatEstimateChip(est))}</span>`
     : "";
-  const thumbSrc = inventoryMediaThumbSrc(item.photoId);
+  const thumbSrc = inventoryItemPictureSrc(item);
   const photoBtn = thumbSrc
     ? `<button type="button" class="inv-row-photo-btn" data-action="inv-row-photo-view" data-id="${esc(item.id)}" aria-label="View photo for ${esc(item.name)}"><img class="inv-row-thumb" src="${esc(thumbSrc)}" alt="" loading="lazy" width="44" height="44" /></button>`
     : `<button type="button" class="inv-row-photo-btn inv-row-photo-empty" data-action="inv-row-photo-pick" data-id="${esc(item.id)}" aria-label="Add photo for ${esc(item.name)}"><span class="inv-row-photo-placeholder" aria-hidden="true">${INV_CAMERA_ICON}</span></button>`;
@@ -5175,7 +5291,7 @@ function shoppingMarkup(toBuy) {
   return `<section class="block">
     <div class="section-heading"><h2>To buy</h2><span class="inv-section-actions">${bulkBtn}<button class="text-button" type="button" data-action="inv-share-list">Share list</button></span></div>
     ${totalLine}
-    ${toBuy.map((item) => {
+    ${toBuyGroups(toBuy).map(({ heading, note, items }) => `${heading ? `<h3 class="inv-tobuy-group">${esc(heading)}</h3>` : ""}${note ? `<p class="helper inv-tobuy-note">${esc(note)}</p>` : ""}${items.map((item) => {
       const est = item.priceEstimate;
       const chip = est?.amount_gbp ? `<span class="inv-badge inv-badge-estimate">${esc(formatEstimateChip(est))}</span> ` : "";
       return lineRow({
@@ -5190,9 +5306,41 @@ function shoppingMarkup(toBuy) {
         removeAction: "remove-inv-item",
         removeLabel: "Delete",
       });
-    }).join("")}
+    }).join("")}`).join("")}
     <p class="helper">Tick when it’s bought and it goes back to Plenty.</p>
   </section>`;
+}
+
+/**
+ * A bare name that already matches an item word for word is a search: typing
+ * "Baby carrots" with Tesco baby carrots on the list should find them, not
+ * offer a card to add a second lot. Counts or verbs keep the old reading.
+ */
+function inventoryIntentFor(said) {
+  const mode = classifyInventoryIntent(said, inventory);
+  if (mode !== "ambiguous" || /\d/.test(said)) return mode;
+  if (wordCountForIntent(said) > 4) return mode;
+  return strongNameMatchIds(inventory, said).size ? "search" : mode;
+}
+
+function wordCountForIntent(text) {
+  return String(text || "").trim().split(/\s+/).filter(Boolean).length;
+}
+
+/**
+ * Things you said were low or ran out lead; things only here because their
+ * count is small (one hammer, one hot-water bottle) follow under their own
+ * heading, so the list you shop from is not buried under them.
+ */
+function toBuyGroups(toBuy) {
+  const marked = toBuy.filter((item) => item.stock === "out" || item.stock === "low");
+  const counted = toBuy.filter((item) => !marked.includes(item));
+  if (!counted.length) return [{ heading: "", note: "", items: marked }];
+  if (!marked.length) return [{ heading: "Low by count", note: "Counted at or under their minimum (5 unless you set one on the item).", items: counted }];
+  return [
+    { heading: "Low or run out", note: "", items: marked },
+    { heading: "Low by count", note: "Counted at or under their minimum (5 unless you set one on the item).", items: counted },
+  ];
 }
 
 function resultCard(row) {
@@ -5213,15 +5361,26 @@ function inventoryResultsMarkup() {
     if (!found.results.length) return `<div class="inv-results"><p class="helper">Nothing listed in ${esc(found.place)}.</p></div>`;
     return `<div class="inv-results"><h3>In ${esc(found.place)}</h3>${found.results.map(resultCard).join("")}</div>`;
   }
-  const { best, didYouMean } = splitSearchResults(found.results);
+  const split = splitSearchResults(found.results);
+  const best = split.best;
+  // While adding ("2 rolls of duct tape…"), loose lookalikes such as Masking
+  // tape are noise; only something with every word of the name is worth
+  // showing, in case it is already on the list.
+  const adding = intent === "add" || ["preview", "confirm"].includes(inventoryInlineUpdate.phase);
+  const didYouMean = adding ? [] : split.didYouMean;
   if (!best.length && !didYouMean.length) {
     if (intent === "add") return "";
     const name = found.query || inventorySearch.text;
     return `<div class="inv-results"><p class="helper">Nothing like “${esc(name)}” yet.</p><button class="text-button" type="button" data-action="inv-prefill-add" data-extra="${esc(name)}">Add “${esc(name)}”</button></div>`;
   }
+  const addName = found.query || inventorySearch.text;
+  const addLink = best.length && !adding && addName
+    ? `<button class="text-button inv-results-add" type="button" data-action="inv-prefill-add" data-extra="${esc(addName)}">Not it? Add “${esc(addName)}” as a new item</button>`
+    : "";
   return `<div class="inv-results">
-    ${best.length ? `<h3>Found</h3>${best.map(resultCard).join("")}` : ""}
+    ${best.length ? `<h3>${adding ? "Already on your list" : "Found"}</h3>${best.map(resultCard).join("")}` : ""}
     ${didYouMean.length ? `<h3>${best.length ? "Similar" : "Did you mean…"}</h3>${didYouMean.map(resultCard).join("")}` : ""}
+    ${addLink}
   </div>`;
 }
 
@@ -5245,7 +5404,7 @@ function refreshAddPreview(text) {
     }
     return;
   }
-  const mode = classifyInventoryIntent(said, inventory);
+  const mode = inventoryIntentFor(said);
   if (mode !== "add" && mode !== "ambiguous") {
     if (inventoryInlineUpdate.phase === "preview") {
       inventoryInlineUpdate = { ...inventoryInlineUpdate, phase: "idle", proposal: null, intentMode: mode };
@@ -5273,7 +5432,7 @@ async function runInventorySearchOnly(text) {
   const said = String(text || "");
   inventoryInlineUpdate.draftText = said;
   inventorySearch.text = said;
-  const mode = classifyInventoryIntent(said, inventory);
+  const mode = inventoryIntentFor(said);
   inventoryInlineUpdate.intentMode = mode;
   const searchText = mode === "add"
     ? (buildRulesAddProposal(said, inventory, { lastItemId: lastInventoryItemId }).itemText || said)
@@ -5285,7 +5444,7 @@ async function runInventoryClassification(text) {
   const said = String(text || "").trim();
   if (!said) return;
   inventoryInlineUpdate.draftText = said;
-  const mode = classifyInventoryIntent(said, inventory);
+  const mode = inventoryIntentFor(said);
   inventoryInlineUpdate.intentMode = mode;
   if (mode === "add" || mode === "ambiguous") refreshAddPreview(said);
   else if (inventoryInlineUpdate.phase === "preview") {
@@ -5317,6 +5476,17 @@ async function runInventorySearch(text) {
         return item ? { item, score: 1 - index * 0.05 } : null;
       })
       .filter(Boolean);
+    // A model ranking still yields to a plain strong name match: when an item
+    // has every word searched for, the model's looser extras are dropped.
+    const strongIds = strongNameMatchIds(inventory, parsed.query || text);
+    if (strongIds.size) {
+      const kept = inventorySearch.found.results.filter((row) => strongIds.has(row.item.id));
+      const known = new Set(kept.map((row) => row.item.id));
+      for (const item of inventory.items) if (strongIds.has(item.id) && !known.has(item.id)) kept.push({ item, score: 0.95 });
+      inventorySearch.found.results = kept.map((row) => ({ ...row, strong: true }));
+    } else {
+      inventorySearch.found.results = inventorySearch.found.results.slice(0, 3);
+    }
     inventorySearch.found.mode = "search";
   }
   refreshInventoryResults();
@@ -5658,14 +5828,7 @@ function inventoryValueSummaryMarkup() {
     const list = byRoom.map((row) => `<li>${esc(row.label)} ${formatMoney(row.pence)}</li>`).join("");
     breakdown = `<details class="inv-value-rooms"><summary>By room (${byRoom.length})</summary><ul class="inv-value-room-list">${list}</ul></details>`;
   }
-  return `${total}${breakdown}<p class="helper inv-actions-row"><button type="button" class="secondary inv-insurance-btn" data-action="inv-insurance-print">Insurance report</button></p>`;
-}
-
-function inventoryPhotoScanEntryMarkup() {
-  return `<p class="helper inv-actions-row inv-scan-row">
-    <button type="button" class="secondary inv-scan-btn" data-action="inv-photo-scan-pick">Scan photo</button>
-    <span class="optional">Camera or library · counts are estimates</span>
-  </p>`;
+  return `${total}${breakdown}<p class="helper inv-foot-links"><button type="button" class="text-button inv-settings-inline" data-action="inv-ai-settings">Smart understanding</button><button type="button" class="text-button inv-insurance-btn" data-action="inv-insurance-print">Insurance report</button></p>`;
 }
 
 function openInsurancePrintReport() {
@@ -5691,11 +5854,13 @@ function inventoryPhotoField(item) {
   const src = pending
     ? mediaDataUrl({ mime: pending.mime, data: pending.data })
     : inventoryMediaThumbSrc(photoId);
+  const scanSrc = !src && item?.scanPhotoId ? scanThumbSrc(item.scanPhotoId) : "";
   return `<div class="inv-photo-field">
     <label>Photo <span class="optional">optional</span>
       <input type="file" accept="image/*" data-action="inv-photo-pick" />
     </label>
     ${src ? `<img class="inv-thumb" src="${src}" alt="" loading="lazy" width="72" height="72" />` : ""}
+    ${scanSrc ? `<figure class="inv-scan-origin"><img class="inv-thumb" src="${scanSrc}" alt="" loading="lazy" width="72" height="72" /><figcaption class="helper">From the photo scan it was saved from</figcaption></figure>` : ""}
     ${photoId ? `<button type="button" class="text-button" data-action="inv-photo-clear">Remove photo</button>` : ""}
   </div>`;
 }
@@ -5978,7 +6143,6 @@ function inventoryItemForm() {
     ${stockField(p.stock, p.count ?? item?.count)}
     ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence })}
     ${item ? inventoryPriceEstimateFields(item) : ""}
-    ${inventoryPhotoScanEntryMarkup()}
     ${inventoryPhotoField(item)}
     <label>Note <span class="optional">optional</span><input name="note" maxlength="200" value="${esc(p.note || "")}" /></label>
     ${history.length > 1 ? `<details class="room-help form-help"><summary>History</summary><ul class="inv-history">${history.map((entry) => `<li><span>${esc(whenLabel(entry.at) || "")}</span> ${esc(entry.location || "No place")} · ${esc(STOCK_LABELS[entry.stock])}</li>`).join("")}</ul></details>` : ""}
@@ -6099,8 +6263,26 @@ function openInventoryContainer(containerId) {
   renderModal();
 }
 
+function returnToInventoryRow() {
+  const back = inventoryReturnTo;
+  inventoryReturnTo = null;
+  requestAnimationFrame(() => {
+    window.scrollTo(0, back.scrollY || 0);
+    if (!back.itemId) return;
+    const row = document.querySelector(`.inv-item-list [data-action="inv-edit"][data-id="${CSS.escape(back.itemId)}"], #inv-results [data-action="inv-edit"][data-id="${CSS.escape(back.itemId)}"], .block [data-action="inv-edit"][data-id="${CSS.escape(back.itemId)}"]`);
+    if (!row) return;
+    const box = row.getBoundingClientRect();
+    const dock = document.querySelector(".dock")?.getBoundingClientRect().top || window.innerHeight;
+    if (box.top < 0 || box.bottom > dock) row.scrollIntoView({ block: "center" });
+    const card = row.closest(".swipe-row, .inv-result, .line") || row;
+    card.classList.add("inv-row-flash");
+    setTimeout(() => card.classList.remove("inv-row-flash"), 1600);
+  });
+}
+
 function openInventoryItem(id, name = "") {
   const item = id ? inventoryItem(id) : null;
+  inventoryReturnTo = { itemId: item?.id || null, scrollY: window.scrollY || document.documentElement.scrollTop || 0 };
   const dupOpen = document.querySelector(".inv-near-dup[open]");
   if (dupOpen) {
     inventoryDupUi = { open: true, scrollY: window.scrollY };
@@ -6129,6 +6311,20 @@ function openInventoryItem(id, name = "") {
   renderModal();
 }
 
+function inventoryItemVisibleNow(item) {
+  if (inventoryView === "shop") return false;
+  if (inventorySearch.text.trim()) return false;
+  const { placeId, containerId, view } = parseLocationFilter(inventoryBrowse.filter);
+  if (view || placeId || containerId) {
+    let items;
+    if (view === "expiring") items = itemsExpiringSoon(inventory);
+    else if (view === "away") items = itemsAway(inventory);
+    else items = itemsInPlace(inventory, placeId, containerId);
+    return items.some((row) => row.id === item.id);
+  }
+  return true;
+}
+
 function revealNewInventoryItem() {
   inventoryBrowse.filter = "";
   inventoryView = "items";
@@ -6154,7 +6350,18 @@ function saveInventoryChange(change, verb) {
   });
   if (!ok || !saved) return;
   lastInventoryItemId = saved.id;
-  revealNewInventoryItem();
+  // An edit keeps the filter, the search and your place in the list. Only a
+  // brand-new item that the current filter or search would hide clears them,
+  // so you can see what you just added.
+  const created = !lastInventoryUndo?.before;
+  if (created && !inventoryItemVisibleNow(saved)) {
+    revealNewInventoryItem();
+    inventoryReturnTo = { itemId: saved.id, scrollY: 0 };
+  } else if (inventoryReturnTo) {
+    inventoryReturnTo.itemId = saved.id;
+  } else {
+    inventoryReturnTo = { itemId: saved.id, scrollY: window.scrollY || 0 };
+  }
   modal = null;
   if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
   if (returnDupPanel) inventoryDupUi.open = true;
@@ -6337,7 +6544,8 @@ function undoInventory() {
 
 function resolvedPlaceIdForSuggestForm(form) {
   if (!form) return null;
-  const placeName = String(new FormData(form).get("placeName") || "").trim();
+  const placeInput = form.querySelector('[data-inv-suggest="place"]');
+  const placeName = String(placeInput?.value ?? (form.tagName === "FORM" ? new FormData(form).get("placeName") : "") ?? "").trim();
   if (!placeName) return null;
   const match = suggestPlacesForInput(inventory, placeName, 6)
     .find((row) => normaliseItemKey(row.name) === normaliseItemKey(placeName));
@@ -6347,7 +6555,8 @@ function resolvedPlaceIdForSuggestForm(form) {
 function renderInvSuggestList(input) {
   const kind = input?.dataset?.invSuggest;
   if (!kind) return;
-  const form = input.closest("form");
+  // A scan review has a Room and Box per row, so suggestions stay in the row.
+  const form = input.closest("[data-inv-suggest-scope]") || input.closest("form");
   const list = form?.querySelector(`[data-inv-suggest-list="${kind}"]`);
   if (!list) return;
   const query = input.value;
@@ -6370,11 +6579,12 @@ function updateScanNameParseHint(input) {
   if (!input?.dataset?.scanName || modal?.kind !== "inv-photo-scan-review") return;
   const key = input.dataset.scanName;
   const row = (modal.rows || []).find((item) => item.key === key);
-  const locInput = document.querySelector(`input[name="scanLocation_${key}"]`);
+  const locInput = document.querySelector(`input[name="scanPlace_${key}"]`);
+  const boxInput = document.querySelector(`input[name="scanBox_${key}"]`);
   const amtInput = document.querySelector(`input[name="scanAmount_${key}"]`);
   const countInput = document.querySelector(`input[name="scanCount_${key}"]`);
   const parsed = parseScanCorrectionInName(input.value, {
-    location: locInput?.value || row?.locationGuess || "",
+    location: "",
     amount: amtInput?.value || "",
     count: Number(countInput?.value) || row?.count || 1,
   });
@@ -6384,7 +6594,12 @@ function updateScanNameParseHint(input) {
   if (hint) {
     el.textContent = hint;
     el.hidden = false;
-    if (!locInput?.value && parsed.location && locInput) locInput.value = parsed.location;
+    if (parsed.location && locInput) {
+      // A place typed after a comma in the name wins over the guess.
+      const where = splitScanLocationGuess(inventory, parsed.location);
+      locInput.value = where.placeName;
+      if (boxInput) boxInput.value = where.containerName || "";
+    }
     if (!amtInput?.value && parsed.amount && amtInput) amtInput.value = parsed.amount;
   } else {
     el.textContent = "";
@@ -6403,6 +6618,9 @@ async function startPhotoScanFromFile(file) {
   try {
     const compressed = await compressImageForScan(file);
     const previewSrc = mediaDataUrl({ mime: compressed.mime, data: compressed.data });
+    // The upload copy is big and goes to the model only; this ~30 KB copy is
+    // the one kept, with the items saved from this scan.
+    const scanThumb = await compressScanThumb(file).catch(() => null);
     modal = {
       kind: "inv-photo-scan-busy",
       previewSrc,
@@ -6423,6 +6641,7 @@ async function startPhotoScanFromFile(file) {
     modal = {
       kind: "inv-photo-scan-review",
       previewSrc,
+      scanThumb,
       rows,
     };
     renderModal();
@@ -6440,10 +6659,21 @@ function savePhotoScanReview(event) {
   const rows = rowsFromFormData(data, modal.rows, inventory).filter((row) => row.include);
   if (!rows.length) return showFormError("Include at least one item.", event.target);
   let touched = [];
+  const thumb = modal.scanThumb?.data ? modal.scanThumb : null;
   const ok = changeInventory(() => {
-    touched = applyScanRowsToInventory(inventory, rows, applyUpdate);
+    touched = applyScanRowsToInventory(inventory, rows, applyUpdate, { scanPhotoId: thumb?.id || null });
   });
   if (!ok || !touched.length) return;
+  if (thumb) {
+    scanMedia = {
+      ...scanMedia,
+      blobs: {
+        ...scanMedia.blobs,
+        [thumb.id]: { mime: thumb.mime, w: thumb.w || null, h: thumb.h || null, data: thumb.data, at: new Date().toISOString() },
+      },
+    };
+    scanMediaQueue.schedule();
+  }
   lastInventoryUndo = { scanBatch: touched };
   modal = null;
   renderModal();
@@ -6640,6 +6870,11 @@ function handleInventoryClick(action, target, event) {
       return;
     }
     document.getElementById("inv-photo-scan-file")?.click();
+  }
+  if (action === "inv-scan-thumb-toggle") {
+    event.preventDefault();
+    target.closest(".inv-scan-summary")?.classList.toggle("inv-scan-summary--big");
+    return;
   }
   if (action === "inv-scan-count-delta" && id) {
     event.preventDefault();
@@ -6880,13 +7115,13 @@ function handleInventoryClick(action, target, event) {
   }
   if (action === "inv-suggest-pick") {
     event.preventDefault();
-    const form = target.closest("form");
+    const form = target.closest("[data-inv-suggest-scope]") || target.closest("form");
     if (!form) return;
     const kind = target.dataset.kind;
     const name = target.dataset.name || "";
     const place = target.dataset.place || "";
-    const placeInput = form.querySelector('[name="placeName"]');
-    const boxInput = form.querySelector('[name="containerName"]');
+    const placeInput = form.querySelector('[data-inv-suggest="place"]') || form.querySelector('[name="placeName"]');
+    const boxInput = form.querySelector('[data-inv-suggest="container"]') || form.querySelector('[name="containerName"]');
     if (kind === "place" && placeInput) {
       placeInput.value = name;
       renderInvSuggestList(placeInput);

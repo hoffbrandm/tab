@@ -129,15 +129,37 @@ test("nested places read outer first", () => {
 
 // [query, expected first suggestion, "best" or "dym"]
 export const SEARCH_CASES = [
-  ["where are the hooks", ["Coat hooks", "Small picture hooks"], "dym"],
+  // Every word of these is in the item's name, so they are found outright.
+  ["where are the hooks", ["Coat hooks", "Small picture hooks"], "best"],
   ["I'm looking for something to hang a picture", ["Small picture hooks"], "dym"],
   ["hoks", ["Coat hooks", "Small picture hooks"], "dym"],
-  ["do we have any batteries?", ["AA batteries"], "dym"],
+  ["do we have any batteries?", ["AA batteries"], "best"],
   ["where did I put the glue", ["Superglue"], "dym"],
   ["light bulb", ["Light bulbs"], "best"],
   ["nappy", ["Nappies"], "best"],
   ["where are the small picture hooks", ["Small picture hooks"], "best"],
 ];
+
+test("a strong name match shows alone: no loose lookalikes under it", () => {
+  const inv = parseInventory({
+    items: [
+      { id: "t1", name: "Tesco baby carrots in water", stock: "plenty", updatedAt: "2026-12-01T10:00:00Z" },
+      { id: "t2", name: "Stoov electric heated water bottle", stock: "plenty", updatedAt: "2026-12-01T10:00:00Z" },
+      { id: "t3", name: "0.5mm twin cable", stock: "plenty", updatedAt: "2026-12-01T10:00:00Z" },
+      { id: "t4", name: "Hot water bottle", stock: "plenty", updatedAt: "2026-12-01T10:00:00Z" },
+    ],
+  });
+  const semantic = new Map([["t2", 0.62], ["t3", 0.58], ["t4", 0.6]]);
+  for (const sem of [null, semantic]) {
+    const found = searchItems(inv, understandSearch("Baby carrots"), { semantic: sem });
+    const { best, didYouMean } = splitSearchResults(found.results);
+    assert.deepEqual(best.map((row) => row.item.name), ["Tesco baby carrots in water"]);
+    assert.equal(didYouMean.length, 0);
+  }
+  // Filler words never make a match on their own.
+  const water = searchItems(inv, understandSearch("in water"));
+  assert.ok(water.results.every((row) => /water/i.test(row.item.name)));
+});
 
 for (const [query, names, where] of SEARCH_CASES) {
   test(`search: ${query}`, () => {

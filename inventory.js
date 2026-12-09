@@ -955,6 +955,9 @@ export function understandSearch(text) {
   let query = cleanItemPhrase(purpose ? purpose[1] : forWhat ? forWhat[1] : t);
   const words = tokens(query);
   const expanded = new Set();
+  // Related ideas ("baby" → bottles) still widen the search, but a strong
+  // name match wins outright in focusSearchResults, so "baby carrots" no
+  // longer drags in a water bottle.
   for (const word of words) {
     for (const extra of CONCEPTS[word] || []) expanded.add(extra);
     for (const [key, list] of Object.entries(CONCEPTS)) {
@@ -996,10 +999,10 @@ export function searchItems(inventory, parsed, { semantic = null } = {}) {
         .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name)),
     };
   }
-  const q = parsed.tokens;
+  const q = searchWords(parsed.tokens);
   if (!q.length && !parsed.concepts.length) return { mode: "none", results: [] };
   const scored = items.map((item) => {
-    const nameTokens = [item.name, ...(item.aliases || [])].map(tokens);
+    const nameTokens = [item.name, ...(item.aliases || [])].map((text) => searchWords(tokens(text)));
     let lexical = nameTokens.reduce((top, name) => Math.max(top, phraseScore(q, name)), 0);
     const exact = nameTokens.some((name) => name.join(" ") === q.join(" "));
     let concept = 0;
@@ -1017,14 +1020,61 @@ export function searchItems(inventory, parsed, { semantic = null } = {}) {
     const awayScore = awayText ? phraseScore(q, tokens(awayText)) * 0.65 : 0;
     const sem = semantic?.get?.(item.id) ?? 0;
     const score = Math.max(lexical, concept, noteScore, placeScore, awayScore, sem * 0.85);
-    return { item, score, exact, why: score === lexical ? "name" : score === concept ? "use" : score === sem * 0.85 ? "meaning" : score === placeScore ? "place" : "note" };
-  }).filter((row) => row.score >= 0.4).sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
-  return { mode: "items", results: scored.slice(0, 8) };
+    const strong = exact || nameTokens.some((name) => coversEveryWord(q, name));
+    return { item, score, exact, strong, why: score === lexical ? "name" : score === concept ? "use" : score === sem * 0.85 ? "meaning" : score === placeScore ? "place" : "note" };
+  }).filter((row) => row.score >= 0.4).sort((a, b) => Number(b.strong) - Number(a.strong) || b.score - a.score || a.item.name.localeCompare(b.item.name));
+  return { mode: "items", results: focusSearchResults(scored).slice(0, 8) };
+}
+
+/**
+ * Words that never decide a match. "Tesco baby carrots in water" and "heated
+ * water bottle" share "water", and a search must not pair them on that, nor on
+ * "in", "pack" or "x". Kept to search; item names themselves are untouched.
+ */
+const SEARCH_FILLER = new Set("in on at by from into onto x pack packs packet bag bags box lot lots bit piece pieces thing things stuff".split(" "));
+
+export function searchWords(words) {
+  const kept = (words || []).filter((word) => !SEARCH_FILLER.has(word));
+  return kept.length ? kept : (words || []);
+}
+
+/** Every word of the search appears in the name (allowing a typo or plural). */
+export function coversEveryWord(queryWords, nameWords) {
+  if (!queryWords?.length || !nameWords?.length) return false;
+  return queryWords.every((word) => nameWords.some((other) => wordSimilarity(word, other) >= 0.85));
+}
+
+/** A strong name match in the item list for this search, if any (for AI-ranked results). */
+export function strongNameMatchIds(inventory, queryText) {
+  const q = searchWords(tokens(queryText));
+  const ids = new Set();
+  if (!q.length) return ids;
+  for (const item of inventory?.items || []) {
+    const names = [item.name, ...(item.aliases || [])].map((text) => searchWords(tokens(text)));
+    if (names.some((name) => name.join(" ") === q.join(" ") || coversEveryWord(q, name))) ids.add(item.id);
+  }
+  return ids;
+}
+
+/**
+ * When something matches every word of the search, show only those: a
+ * "did you mean" of loose lookalikes under the right answer is noise. With no
+ * strong match, suggestions must still clear a bar, and a guess made only from
+ * meaning or a related idea has to be a good one.
+ */
+export function focusSearchResults(results) {
+  const rows = results || [];
+  const strong = rows.filter((row) => row.strong || row.exact);
+  if (strong.length) return strong;
+  return rows.filter((row) => {
+    if (row.why === "use" || row.why === "meaning") return row.score >= 0.6;
+    return row.score >= 0.5;
+  });
 }
 
 /** Best matches and "did you mean": a confident name match leads, the rest are suggestions. */
 export function splitSearchResults(results) {
-  const best = results.filter((row) => row.exact || row.score >= 0.88);
+  const best = results.filter((row) => row.exact || row.strong || row.score >= 0.88);
   const rest = results.filter((row) => !best.includes(row));
-  return { best, didYouMean: rest };
+  return { best, didYouMean: best.length ? [] : rest };
 }

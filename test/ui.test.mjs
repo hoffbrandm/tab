@@ -502,7 +502,10 @@ test("photo scan review separates item name, amount, and location", () => {
     app.indexOf("function inventoryRowPhotoViewForm"),
   );
   assert.match(review, /name="scanAmount_/);
-  assert.match(review, /name="scanLocation_/);
+  assert.match(review, /name="scanPlace_/);
+  assert.match(review, /name="scanBox_/);
+  assert.match(review, /data-inv-suggest="place"/);
+  assert.match(review, /data-inv-suggest="container"/);
   assert.match(review, /data-scan-name/);
   assert.match(app, /parseScanCorrectionInName/);
   assert.match(css, /\.inv-scan-parse-hint/);
