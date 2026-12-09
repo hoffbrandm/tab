@@ -6,6 +6,14 @@
  */
 
 export const INVENTORY_MEDIA_FILENAME = "inventory-media.json";
+/**
+ * Photo-scan thumbnails live in their own file so neither inventory.json nor
+ * the item photos file grows with them: ~30 KB each, so a few hundred scans
+ * before the gist's per-file comfort zone.
+ */
+export const INVENTORY_SCANS_FILENAME = "inventory-scans.json";
+export const SCAN_THUMB_TARGET_BYTES = 30_000;
+export const SCAN_THUMB_MAX_EDGE = 720;
 export const MEDIA_MAX_EDGE = 1280;
 export const MEDIA_TARGET_BYTES = 100_000;
 export const MEDIA_MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
@@ -41,6 +49,19 @@ export function mediaToContent(store) {
 
 export function estimateMediaBytes(store) {
   return Object.values(store?.blobs || {}).reduce((sum, row) => sum + (row.data?.length || 0), 0);
+}
+
+export function scanPhotoId() {
+  return `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Small kept copy of a scanned photo (about 30 KB), stored with the scan's items. */
+export async function compressScanThumb(file) {
+  let out = await compressImageFile(file, { targetBytes: SCAN_THUMB_TARGET_BYTES, maxEdge: SCAN_THUMB_MAX_EDGE });
+  // parseMediaStore drops anything over 140k base64 characters; a busy photo
+  // that will not squeeze to size at 720px goes smaller instead.
+  if (out.data.length > 120_000) out = await compressImageFile(file, { targetBytes: SCAN_THUMB_TARGET_BYTES, maxEdge: 480 });
+  return { ...out, id: scanPhotoId() };
 }
 
 export function mediaPhotoId() {

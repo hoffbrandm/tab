@@ -119,7 +119,7 @@ test("photo scan UI (mocked vision) light and dark", async () => {
       });
       const existingMode = await page.locator('input[name="scanMode_scan-0"][value="existing"]').count();
       assert.ok(existingMode > 0, "existing item offers add-to-existing");
-      assert.ok(await page.locator('input[name="scanLocation_scan-0"]').isVisible());
+      assert.ok(await page.locator('input[name="scanPlace_scan-0"]').isVisible());
       assert.ok(await page.locator('input[name="scanAmount_scan-0"]').isVisible());
       await page.fill('input[name="scanName_scan-1"]', "Demo fuse, garage");
       await page.dispatchEvent('input[name="scanName_scan-1"]', "input");
@@ -169,7 +169,7 @@ test("photo scan UI (mocked vision) light and dark", async () => {
       path: join(shotDir, "inventory-photo-scan-review-390-noir.png"),
       fullPage: false,
     });
-    const loc = page.locator('input[name="scanLocation_scan-0"]');
+    const loc = page.locator('input[name="scanPlace_scan-0"]');
     const colors = await loc.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { fg: cs.color, bg: cs.backgroundColor };

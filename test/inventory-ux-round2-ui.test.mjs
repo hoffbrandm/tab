@@ -145,7 +145,7 @@ test("UX round 2 WebKit screenshots light and dark (390 and 420)", async () => {
       await page.locator('select[name="containerId"]').selectOption("__new__");
       await page.waitForFunction(() => getComputedStyle(document.querySelector('input[name="newContainer"]')).display !== "none");
       await page.screenshot({ path: join(shotDir, `inventory-ux-edit-new-box-${suffix}-${mode}.png`), fullPage: false });
-      await page.locator('button.close[data-action="close-modal"]').click();
+      await page.locator('#modal-root .sheet-save-bar [data-action="close-modal"]').first().click();
       await page.waitForSelector("#inv-item-form", { state: "hidden", timeout: 10000 });
 
       await page.getByRole("button", { name: /Rooms.*boxes/i }).click();
@@ -167,7 +167,7 @@ test("UX round 2 WebKit screenshots light and dark (390 and 420)", async () => {
       await page.waitForSelector(".inv-photo-lightbox", { timeout: 10000 });
       await auditModalContrast(page, `photo view ${mode} ${suffix}`);
       await page.screenshot({ path: join(shotDir, `inventory-ux-photo-view-${suffix}-${mode}.png`), fullPage: false });
-      await page.locator('button.close[data-action="close-modal"]').click();
+      await page.locator('#modal-root .sheet-save-bar [data-action="close-modal"]').first().click();
     } finally {
       await browser.close();
     }

@@ -52,6 +52,13 @@ export function parsePhotoId(raw) {
   return /^ph-[\w-]+$/.test(id) ? id : null;
 }
 
+/** The photo-scan thumbnail an item was saved from (inventory-scans.json). */
+export function parseScanPhotoId(raw) {
+  const id = String(raw ?? "").trim();
+  if (!id || id.length > 80) return null;
+  return /^sc-[\w-]+$/.test(id) ? id : null;
+}
+
 function parseRefId(raw) {
   const id = String(raw ?? "").trim();
   if (!id || id === "__new__") return null;
@@ -82,6 +89,7 @@ export function applyExtendedItemFields(item, source = {}) {
   }
   if ("minCount" in source && source.minCount === null) item.minCount = null;
   if ("valuePence" in source && (source.valuePence === null || source.valuePence === "")) item.valuePence = null;
+  if ("scanPhotoId" in source) item.scanPhotoId = parseScanPhotoId(source.scanPhotoId);
   if ("photoId" in source) item.photoId = parsePhotoId(source.photoId);
   if (source.photoId === null || source.photoId === "") item.photoId = null;
   if ("awayPlaceId" in source) item.awayPlaceId = parseAwayPlaceId(source.awayPlaceId);

@@ -1,4 +1,4 @@
-const SHELL_VERSION = 17;
+const SHELL_VERSION = 18;
 const CACHE_SHELL = `tab-shell-v${SHELL_VERSION}`;
 const CACHE_RUNTIME = `tab-runtime-v${SHELL_VERSION}`;
 
@@ -34,9 +34,11 @@ const NETWORK_FIRST_NAMES = new Set([
   "tab-sw.js",
 ]);
 
+// Every module is network-first: a stale cached module beside a fresh app.js
+// can miss an export the new app imports, and then nothing boots.
 function isNetworkFirst(url) {
   const base = url.pathname.split("/").pop() || "";
-  return NETWORK_FIRST_NAMES.has(base);
+  return NETWORK_FIRST_NAMES.has(base) || base.endsWith(".js") || base.endsWith(".css");
 }
 
 self.addEventListener("install", (event) => {

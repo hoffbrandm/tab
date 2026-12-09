@@ -9,6 +9,9 @@ import { emptyInventory, INVENTORY_FILENAME, inventoryToContent, mergeInventorie
 
 const GITHUB_API = "https://api.github.com";
 
+/** One-time untouched copy of inventory.json taken before the scan-photo link. */
+export const INVENTORY_BACKUP_FILENAME = "inventory-backup-2026-12-09.json";
+
 export class InventoryError extends Error {
   constructor(message, code = "") {
     super(message);
@@ -45,9 +48,10 @@ export function createInventoryStore({ token, fetchImpl = (...args) => fetch(...
       if (!raw.ok) throw new InventoryError("The inventory could not be downloaded.", String(raw.status));
       text = await raw.text();
     }
-    if (!text || !text.trim()) return { inventory: emptyInventory(), exists: true };
+    const fileNames = Object.keys(gist?.files || {});
+    if (!text || !text.trim()) return { inventory: emptyInventory(), exists: true, text: "", fileNames };
     try {
-      return { inventory: parseInventory(JSON.parse(text)), exists: true };
+      return { inventory: parseInventory(JSON.parse(text)), exists: true, text, fileNames };
     } catch {
       // Never write over a file we could not read: that would lose it.
       throw new InventoryError("inventory.json in your gist is not valid JSON, so Tab will not overwrite it.", "corrupt");
@@ -58,10 +62,16 @@ export function createInventoryStore({ token, fetchImpl = (...args) => fetch(...
   async function write(local, gistId) {
     const remote = await read(gistId);
     const merged = mergeInventories(local, remote.inventory);
+    const files = { [filename]: { content: inventoryToContent(merged) } };
+    // Items gained a scanPhotoId link (Dec 2026). Before the first save that
+    // could write it, keep the file exactly as it was, once, beside it.
+    if (filename === INVENTORY_FILENAME && remote.text && !(remote.fileNames || []).includes(INVENTORY_BACKUP_FILENAME)) {
+      files[INVENTORY_BACKUP_FILENAME] = { content: remote.text };
+    }
     await github(`/gists/${gistId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ files: { [filename]: { content: inventoryToContent(merged) } } }),
+      body: JSON.stringify({ files }),
     });
     return merged;
   }

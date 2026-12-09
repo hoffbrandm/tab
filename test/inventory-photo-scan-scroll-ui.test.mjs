@@ -102,7 +102,7 @@ test("photo scan review sheet scrolls with sticky footer (390 light/dark)", asyn
         const bar = form?.querySelector(".sheet-save-bar");
         const rows = form?.querySelectorAll(".inv-scan-review-row") || [];
         if (!form || !scroll || !bar || rows.length < 4) return null;
-        const confirm = bar.querySelector("button.primary.wide");
+        const confirm = bar.querySelector("button[type=submit].primary");
         const br = bar.getBoundingClientRect();
         const cr = confirm?.getBoundingClientRect();
         const beforeScroll = scroll.scrollTop;

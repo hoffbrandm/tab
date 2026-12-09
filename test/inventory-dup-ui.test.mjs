@@ -87,7 +87,7 @@ test("inventory duplicate UI viewport screenshots + contrast (light, dark, Noir)
       await page.locator('button.inv-dup-mini', { hasText: "Small picture hook" }).first().click();
       await page.waitForSelector("#inv-item-form");
       await auditModalContrast(page, `dup edit ${mode}`);
-      await page.locator('button.close[data-action="close-modal"]').click();
+      await page.locator('#modal-root .sheet-save-bar [data-action="close-modal"]').first().click();
       await page.waitForSelector("#inv-item-form", { state: "hidden" });
       const dockBox = await page.locator(".dock").boundingBox();
       const vp = page.viewportSize();
