@@ -206,6 +206,11 @@ import {
 import { testInventoryAiKey, understandSearchSmart, understandUpdateSmart } from "./inventory-ai.js";
 import { lookupUkPriceEstimate } from "./inventory-price-ai.js";
 import {
+  buildRunOutUpdate,
+  runOutPriceToastMessage,
+  shouldAutoFetchPriceOnRunOut,
+} from "./inventory-run-out.js";
+import {
   ESTIMATE_SOURCE_MANUAL,
   estimateNeedsRefresh,
   formatEstimateChip,
@@ -296,6 +301,7 @@ let inventoryBrowse = { filter: savedInventoryView.filter };
 let inventoryReturnTo = null;
 let inventoryDupUi = { open: false, scrollY: 0 };
 let inventoryPriceBusy = false;
+let inventoryRunOutBusy = false;
 let invRowPhotoTargetId = null;
 
 function parseLocationFilter(filter) {
@@ -2838,6 +2844,14 @@ function openLocalWorkbook() {
     openInventoryItemEdit(itemId) {
       openInventoryItem(itemId || null, "");
     },
+    async runOutItem(itemId) {
+      if (!inventoryItem(itemId)) {
+        return { ok: false, reason: "no-item", ready: inventoryReady(), itemCount: inventory.items.length };
+      }
+      await runOutInventoryItem(itemId);
+      const row = inventoryItem(itemId);
+      return { ok: true, stock: row?.stock, count: row?.count, price: row?.priceEstimate?.amount_gbp ?? null };
+    },
     openInventoryConfirmFixture(proposal, said = "") {
       const row = { ...proposal, said: said || proposal.said || "" };
       if ((row.pickId === "new" || row.forceNew) && !proposalHadSpokenLocation(row)) {
@@ -3374,6 +3388,11 @@ document.addEventListener("change", (event) => {
     } catch { /* private mode */ }
     if (modal?.kind === "inv-update") renderModal({ focus: false });
     else if (screen.name === "inventory") render();
+  }
+  const stockInput = event.target;
+  if (stockInput?.name === "stock" && stockInput.value === "out" && stockInput.form?.id === "inv-item-form"
+    && modal?.kind === "inv-item" && modal.proposal?.itemId) {
+    void runOutInventoryItem(modal.proposal.itemId);
   }
 });
 
@@ -5744,14 +5763,14 @@ function snapshotInventoryForm() {
   if (data.has("value")) proposal.valuePence = parseMoneyToPence(String(data.get("value") || ""));
 }
 
-function stockField(selected, count = null) {
+function stockField(selected, count = null, { runOutHint = false } = {}) {
   const countVal = count != null && Number.isFinite(count) ? String(count) : "";
   return `<fieldset class="inv-stock-field"><legend>How many left</legend><div class="segmented segmented-3">
     ${STOCK_LEVELS.map((level) => `<label><input type="radio" name="stock" value="${level}" ${selected === level ? "checked" : ""} /><span>${STOCK_LABELS[level]}</span></label>`).join("")}
   </div>
   <label class="inv-count-label">How many <span class="optional">optional count</span>
     <input type="number" name="count" class="inv-count" min="0" max="9999" step="1" inputmode="numeric" placeholder="e.g. 3" value="${esc(countVal)}" />
-  </label></fieldset>`;
+  </label>${runOutHint ? `<p class="helper inv-run-out-hint">Run out saves now: clears the count, adds to To buy, and tries to fetch a UK price.</p>` : ""}</fieldset>`;
 }
 
 function inventoryExtraFields(item) {
@@ -6140,7 +6159,7 @@ function inventoryItemForm() {
     <label>Also called <span class="optional">optional, commas between</span><input name="aliases" maxlength="200" value="${esc(p.aliasesText ?? (item?.aliases || []).join(", "))}" placeholder="e.g. hooks, hanging hooks" autocomplete="off" /></label>
     ${manualItemLocationFields(item, p)}
     ${temporaryLocationFields(item, p)}
-    ${stockField(p.stock, p.count ?? item?.count)}
+    ${stockField(p.stock, p.count ?? item?.count, { runOutHint: Boolean(item) })}
     ${inventoryExtraFields({ ...item, minCount: p.minCount ?? item?.minCount, expiryDate: p.expiryDate ?? item?.expiryDate, valuePence: p.valuePence ?? item?.valuePence })}
     ${item ? inventoryPriceEstimateFields(item) : ""}
     ${inventoryPhotoField(item)}
@@ -6478,11 +6497,13 @@ function saveInventoryItem(event) {
   const existing = editing ? inventoryItem(p.itemId) : null;
   const clearPhoto = Boolean(modal.clearPhoto);
   const photoId = clearPhoto ? null : (pendingPhoto?.id || existing?.photoId || null);
+  const stock = p.stock;
+  const count = stock === "out" ? 0 : (parseCountField(data) ?? p.count);
   saveInventoryChange({
     itemId: editing ? p.itemId : null,
     name: p.name,
-    stock: p.stock,
-    count: parseCountField(data) ?? p.count,
+    stock,
+    count,
     minCount: parseNamedCountField(data, "minCount"),
     expiryDate: String(data.get("expiryDate") || ""),
     valuePence: parseMoneyToPence(String(data.get("value") || "")),
@@ -6495,6 +6516,11 @@ function saveInventoryItem(event) {
     ...loc,
   }, editing ? "Saved" : "Added");
   const itemId = editing ? p.itemId : lastInventoryItemId;
+  if (editing && stock === "out" && itemId) {
+    inventoryView = "shop";
+    render();
+    void maybeAutoPriceAfterRunOut(itemId);
+  }
   if (clearPhoto && existing?.photoId) {
     const oldId = existing.photoId;
     if (inventoryMedia.blobs?.[oldId]) {
@@ -6761,6 +6787,61 @@ function confirmDismissAllDupPairs() {
   inventoryQueue.schedule();
 }
 
+async function maybeAutoPriceAfterRunOut(id) {
+  const item = inventoryItem(id);
+  if (!item) return;
+  const settings = readAiSettings(localStorage);
+  const plan = shouldAutoFetchPriceOnRunOut(item, settings);
+  if (!plan.fetch) {
+    const msg = runOutPriceToastMessage(plan.reason);
+    if (msg) showToast(msg);
+    return;
+  }
+  if (inventoryPriceBusy) return;
+  inventoryPriceBusy = true;
+  render();
+  const result = await lookupUkPriceEstimate(item, { settings, fetchImpl: fetch, storage: localStorage });
+  inventoryPriceBusy = false;
+  if (!result.ok) {
+    showToast(runOutPriceToastMessage("fetch", result.code));
+    render();
+    return;
+  }
+  if (result.cached) {
+    render();
+    return;
+  }
+  changeInventory(() => {
+    applyUpdate(inventory, { itemId: id, priceEstimate: result.estimate });
+  });
+  inventoryQueue.schedule();
+  render();
+  showToast(`Rough estimate ${formatGbp(result.estimate.amount_gbp)}`);
+}
+
+async function runOutInventoryItem(id) {
+  const item = inventoryItem(id);
+  const change = buildRunOutUpdate(item);
+  if (!change || inventoryRunOutBusy) return;
+  inventoryRunOutBusy = true;
+  try {
+    const ok = changeInventory(() => {
+      const result = applyUpdate(inventory, change);
+      lastInventoryUndo = { id: result.item.id, before: result.before };
+    });
+    if (!ok) return;
+    inventoryView = "shop";
+    modal = null;
+    if (inventorySearch.text.trim()) runInventorySearch(inventorySearch.text);
+    render();
+    inventoryQueue.schedule();
+    showToast(`${item.name} · Run out · on To buy`, { action: "inv-undo", actionLabel: "Undo" });
+    await maybeAutoPriceAfterRunOut(id);
+  } finally {
+    inventoryRunOutBusy = false;
+  }
+}
+
 async function runItemPriceEstimate(id, { force = false } = {}) {
   const item = inventoryItem(id);
   if (!item || inventoryPriceBusy) return;
@@ -6884,6 +6965,10 @@ function handleInventoryClick(action, target, event) {
     const step = Number(extra) || 0;
     const next = Math.max(1, Math.min(9999, (Number(input.value) || 1) + step));
     input.value = String(next);
+  }
+  if (action === "inv-run-out" && id) {
+    event.preventDefault();
+    void runOutInventoryItem(id);
   }
   if (action === "inv-price-estimate" && id) {
     event.preventDefault();
