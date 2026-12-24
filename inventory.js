@@ -279,7 +279,6 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     const found = findExistingByName(inventory, change.name);
     if (found) existing = found.item;
   }
-  const stock = STOCK_LEVELS.includes(change.stock) ? change.stock : "plenty";
   if (existing) {
     const before = structuredClone(existing);
     const nextName = cleanString(change.name, 80);
@@ -288,7 +287,7 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
         || change.containerName || change.placeName) {
       applyChangeLocation(inventory, change, existing, at);
     }
-    existing.stock = stock;
+    if (change.stock != null && STOCK_LEVELS.includes(change.stock)) existing.stock = change.stock;
     if (change.count != null && Number.isFinite(change.count)) {
       existing.count = Math.max(0, Math.min(9999, Math.round(change.count)));
     }
@@ -307,6 +306,7 @@ export function applyUpdate(inventory, change, { now = new Date(), id, forceNew 
     syncItemLocationFields(inventory);
     return { item: existing, before };
   }
+  const stock = STOCK_LEVELS.includes(change.stock) ? change.stock : "plenty";
   const location = cleanString(change.location, 160);
   const item = {
     id: id || `inv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
